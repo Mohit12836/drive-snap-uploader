@@ -32,18 +32,48 @@ import {
   uploadFileToDrive,
 } from '../utils/driveService';
 
-const CUSTOM_SETS_STORAGE_KEY = 'snapdrive_portal_sets_v1';
+const CUSTOM_SETS_STORAGE_KEY = 'snapdrive_portal_sets_v2';
 
 const DEFAULT_SETS: PortalSetPreset[] = [
   {
-    id: 'gumasta',
-    name: 'Gumasta (Shop Act)',
-    workType: 'Gumasta Shop Act',
+    id: 'mp-gumasta-prop',
+    name: 'MP Gumasta (Proprietorship)',
+    workType: 'MP Gumasta Proprietorship',
     slots: [
-      { id: 'g-photo', label: 'Owner Passport Photo', format: 'jpg', maxKB: 50 },
-      { id: 'g-shop', label: 'Shop Photo with Board', format: 'jpg', maxKB: 200 },
-      { id: 'g-id', label: 'Aadhaar + PAN Card', format: 'pdf', maxKB: 200 },
-      { id: 'g-bill', label: 'Light Bill / Rent Agreement', format: 'pdf', maxKB: 500 },
+      { id: 'mpg-photo', label: 'Passport Photo (Applicant)', format: 'jpg', maxKB: 200 },
+      { id: 'mpg-id', label: 'Photo ID (PAN / Voter / DL — No Aadhaar)', format: 'jpg', maxKB: 200 },
+      { id: 'mpg-shop', label: 'Shop Photo with Name Board', format: 'pdf', maxKB: 200 },
+      { id: 'mpg-emp-addr', label: 'Employer Address Proof (Bill / Rent / Deed)', format: 'pdf', maxKB: 500 },
+      { id: 'mpg-shop-addr', label: 'Shop Location Address Proof (Bill / Rent)', format: 'pdf', maxKB: 500 },
+      { id: 'mpg-forma', label: 'Signed Form-A (Print & Sign)', format: 'pdf', maxKB: 200 },
+    ],
+  },
+  {
+    id: 'mp-gumasta-partner',
+    name: 'MP Gumasta (Partnership)',
+    workType: 'MP Gumasta Partnership',
+    slots: [
+      { id: 'mgp-photo', label: 'Passport Photo (Applicant/Partner)', format: 'jpg', maxKB: 200 },
+      { id: 'mgp-id', label: 'Photo ID (PAN / Voter / DL — No Aadhaar)', format: 'jpg', maxKB: 200 },
+      { id: 'mgp-shop', label: 'Shop Photo with Name Board', format: 'pdf', maxKB: 200 },
+      { id: 'mgp-emp-addr', label: 'Partner Address Proof', format: 'pdf', maxKB: 500 },
+      { id: 'mgp-shop-addr', label: 'Shop Location Address Proof', format: 'pdf', maxKB: 500 },
+      { id: 'mgp-deed', label: 'Copy of Partnership Deed', format: 'pdf', maxKB: 200 },
+      { id: 'mgp-forma', label: 'Signed Form-A (Print & Sign)', format: 'pdf', maxKB: 200 },
+    ],
+  },
+  {
+    id: 'mp-gumasta-ltd',
+    name: 'MP Gumasta (Company / Ltd)',
+    workType: 'MP Gumasta Company',
+    slots: [
+      { id: 'mgl-photo', label: 'Passport Photo (Director)', format: 'jpg', maxKB: 200 },
+      { id: 'mgl-id', label: 'Photo ID (PAN / Voter / DL — No Aadhaar)', format: 'jpg', maxKB: 200 },
+      { id: 'mgl-shop', label: 'Shop/Office Photo with Name Board', format: 'pdf', maxKB: 200 },
+      { id: 'mgl-emp-addr', label: 'Director Address Proof', format: 'pdf', maxKB: 500 },
+      { id: 'mgl-shop-addr', label: 'Office Location Address Proof', format: 'pdf', maxKB: 500 },
+      { id: 'mgl-moa', label: 'Memorandum of Association (MoA)', format: 'pdf', maxKB: 200 },
+      { id: 'mgl-forma', label: 'Signed Form-A (Print & Sign)', format: 'pdf', maxKB: 200 },
     ],
   },
   {
@@ -125,7 +155,7 @@ export function PortalSetsView({
 }: PortalSetsViewProps) {
   const isHi = lang === 'hi';
   const [sets, setSets] = useState<PortalSetPreset[]>(loadSavedSets);
-  const [activeSetId, setActiveSetId] = useState<string>(sets[0]?.id || 'gumasta');
+  const [activeSetId, setActiveSetId] = useState<string>(sets[0]?.id || 'mp-gumasta-prop');
   const [clientName, setClientName] = useState(initialClientName);
   const [editingSet, setEditingSet] = useState(false);
 
