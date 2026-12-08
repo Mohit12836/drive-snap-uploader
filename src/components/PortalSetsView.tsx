@@ -32,7 +32,7 @@ import {
   uploadFileToDrive,
 } from '../utils/driveService';
 
-const CUSTOM_SETS_STORAGE_KEY = 'snapdrive_portal_sets_v2';
+const CUSTOM_SETS_STORAGE_KEY = 'snapdrive_portal_sets_v3';
 
 const DEFAULT_SETS: PortalSetPreset[] = [
   {
@@ -45,7 +45,7 @@ const DEFAULT_SETS: PortalSetPreset[] = [
       { id: 'mpg-shop', label: 'Shop Photo with Name Board', format: 'pdf', maxKB: 200 },
       { id: 'mpg-emp-addr', label: 'Employer Address Proof (Bill / Rent / Deed)', format: 'pdf', maxKB: 500 },
       { id: 'mpg-shop-addr', label: 'Shop Location Address Proof (Bill / Rent)', format: 'pdf', maxKB: 500 },
-      { id: 'mpg-forma', label: 'Signed Form-A (Print & Sign)', format: 'pdf', maxKB: 200 },
+      { id: 'mpg-forma', label: 'Signed Form-A (Blue Ink Sign & Seal)', format: 'pdf', maxKB: 200 },
     ],
   },
   {
@@ -59,7 +59,7 @@ const DEFAULT_SETS: PortalSetPreset[] = [
       { id: 'mgp-emp-addr', label: 'Partner Address Proof', format: 'pdf', maxKB: 500 },
       { id: 'mgp-shop-addr', label: 'Shop Location Address Proof', format: 'pdf', maxKB: 500 },
       { id: 'mgp-deed', label: 'Copy of Partnership Deed', format: 'pdf', maxKB: 200 },
-      { id: 'mgp-forma', label: 'Signed Form-A (Print & Sign)', format: 'pdf', maxKB: 200 },
+      { id: 'mgp-forma', label: 'Signed Form-A (Blue Ink Sign & Seal)', format: 'pdf', maxKB: 200 },
     ],
   },
   {
@@ -73,7 +73,60 @@ const DEFAULT_SETS: PortalSetPreset[] = [
       { id: 'mgl-emp-addr', label: 'Director Address Proof', format: 'pdf', maxKB: 500 },
       { id: 'mgl-shop-addr', label: 'Office Location Address Proof', format: 'pdf', maxKB: 500 },
       { id: 'mgl-moa', label: 'Memorandum of Association (MoA)', format: 'pdf', maxKB: 200 },
-      { id: 'mgl-forma', label: 'Signed Form-A (Print & Sign)', format: 'pdf', maxKB: 200 },
+      { id: 'mgl-forma', label: 'Signed Form-A (Blue Ink Sign & Seal)', format: 'pdf', maxKB: 200 },
+    ],
+  },
+  {
+    id: 'mp-contract-cc',
+    name: 'MP Contract Labour (Contractor)',
+    workType: 'MP Contract Labour Contractor',
+    slots: [
+      { id: 'cc-photo', label: 'Passport Photo (Applicant)', format: 'jpg', maxKB: 200 },
+      { id: 'cc-id', label: 'ID Proof (Match Form — No Aadhaar)', format: 'pdf', maxKB: 200 },
+      { id: 'cc-forma', label: 'Signed Form-A', format: 'pdf', maxKB: 200 },
+      { id: 'cc-formv', label: 'Work Order & Form-V Certificate (PE)', format: 'pdf', maxKB: 200 },
+      { id: 'cc-lic-fee', label: 'Challan / Receipt (License Fee)', format: 'pdf', maxKB: 200 },
+      { id: 'cc-sec-fee', label: 'Challan / Receipt (Security ₹200/worker)', format: 'pdf', maxKB: 200 },
+      { id: 'cc-deed', label: 'Partnership Deed / MoA (If Firm/Co)', format: 'pdf', maxKB: 200 },
+    ],
+  },
+  {
+    id: 'mp-contract-cp',
+    name: 'MP Contract Labour (Principal Employer)',
+    workType: 'MP Contract Labour PE',
+    slots: [
+      { id: 'cp-photo', label: 'Passport Photo (Applicant)', format: 'jpg', maxKB: 200 },
+      { id: 'cp-id', label: 'ID Proof (Match Form — No Aadhaar)', format: 'pdf', maxKB: 200 },
+      { id: 'cp-addr', label: 'Establishment Address Proof', format: 'pdf', maxKB: 200 },
+      { id: 'cp-forma', label: 'Signed Form-A', format: 'pdf', maxKB: 200 },
+      { id: 'cp-challan', label: 'Challan / Cyber Treasury Receipt', format: 'pdf', maxKB: 200 },
+      { id: 'cp-deed', label: 'Partnership Deed / MoA (If Firm/Co)', format: 'pdf', maxKB: 200 },
+    ],
+  },
+  {
+    id: 'mp-bocw',
+    name: 'MP BOCW (Construction)',
+    workType: 'MP BOCW Construction',
+    slots: [
+      { id: 'bo-photo', label: 'Passport Photo (Applicant)', format: 'jpg', maxKB: 200 },
+      { id: 'bo-id', label: 'ID Proof (Match Form — No Aadhaar)', format: 'pdf', maxKB: 200 },
+      { id: 'bo-addr', label: 'Establishment Address Proof', format: 'pdf', maxKB: 200 },
+      { id: 'bo-forma', label: 'Signed Form-A', format: 'pdf', maxKB: 200 },
+      { id: 'bo-challan', label: 'Challan / Cyber Treasury Receipt', format: 'pdf', maxKB: 200 },
+      { id: 'bo-deed', label: 'Partnership Deed / MoA (If Firm/Co)', format: 'pdf', maxKB: 200 },
+    ],
+  },
+  {
+    id: 'mp-motor',
+    name: 'MP Motor Transport',
+    workType: 'MP Motor Transport',
+    slots: [
+      { id: 'mt-photo', label: 'Passport Photo (Applicant)', format: 'jpg', maxKB: 200 },
+      { id: 'mt-id', label: 'ID Proof (Match Form — No Aadhaar)', format: 'pdf', maxKB: 200 },
+      { id: 'mt-addr', label: 'Establishment Address Proof', format: 'pdf', maxKB: 200 },
+      { id: 'mt-rto', label: 'RTO Vehicle RC Certificate', format: 'pdf', maxKB: 500 },
+      { id: 'mt-veh', label: 'Vehicle List (Make, Year, Reg No)', format: 'pdf', maxKB: 200 },
+      { id: 'mt-forma', label: 'Signed Form-A / Form-4', format: 'pdf', maxKB: 200 },
     ],
   },
   {
