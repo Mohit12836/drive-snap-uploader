@@ -135,7 +135,7 @@ export function DriveSetupModal({ open, config, lang, onClose, onSave }: DriveSe
                       : 'Copy the code below, paste it into the editor, and click Save.'}
                   </li>
                   <li>
-                    <strong>Deploy → New deployment → Web app</strong> → Execute as: <strong>Me</strong> → Who has access: <strong>Anyone</strong> → Copy the Web App URL and paste below!
+                    <strong>Deploy → New deployment → Web app</strong> → Execute as: <strong>Me</strong> → Who has access: <strong>Anyone</strong> (<em>not</em> &quot;Only myself&quot; or &quot;Anyone with Google account&quot;) → Copy URL and paste below!
                   </li>
                 </ol>
               </div>
