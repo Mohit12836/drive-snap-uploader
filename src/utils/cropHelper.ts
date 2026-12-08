@@ -1,24 +1,60 @@
-import type { PixelCrop } from 'react-image-crop';
+import type { Crop, PixelCrop } from 'react-image-crop';
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (!src.startsWith('blob:') && !src.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => resolve(img);
-    img.onerror = (err) => reject(err);
+    img.onerror = () => reject(new Error('Could not load image for cropping.'));
     img.src = src;
   });
 }
 
 /**
- * Produces a rotated + cropped (and optionally contrast-enhanced) File from an image source.
+ * Physically rotates an image by 90/180/270 degrees into a new blob URL
+ * so the interactive cropper always operates on true upright dimensions.
+ */
+export async function createRotatedImageUrl(
+  imageSrc: string,
+  rotationDeg: number
+): Promise<string> {
+  const normalized = ((rotationDeg % 360) + 360) % 360;
+  if (normalized === 0) return imageSrc;
+
+  const image = await loadImage(imageSrc);
+  const swap = normalized === 90 || normalized === 270;
+  const w = swap ? image.naturalHeight : image.naturalWidth;
+  const h = swap ? image.naturalWidth : image.naturalHeight;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas context unavailable');
+
+  ctx.translate(w / 2, h / 2);
+  ctx.rotate((normalized * Math.PI) / 180);
+  ctx.drawImage(image, -image.naturalWidth / 2, -image.naturalHeight / 2);
+
+  const blob: Blob = await new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('Failed to rotate image'))),
+      'image/png'
+    );
+  });
+  return URL.createObjectURL(blob);
+}
+
+/**
+ * Exports the cropped (and optionally scan-enhanced) region from an already-upright imageSrc.
  */
 export async function exportCroppedImage(params: {
   imageSrc: string;
-  crop: PixelCrop;
+  crop: Crop | PixelCrop;
   displayedWidth: number;
   displayedHeight: number;
-  rotationDeg: number;
   enhanceScan: boolean;
   fileName: string;
   mimeType?: string;
@@ -28,42 +64,41 @@ export async function exportCroppedImage(params: {
     crop,
     displayedWidth,
     displayedHeight,
-    rotationDeg,
     enhanceScan,
     fileName,
     mimeType = 'image/jpeg',
   } = params;
 
   const image = await loadImage(imageSrc);
+  const natW = image.naturalWidth;
+  const natH = image.naturalHeight;
 
-  // First render the rotated full image onto an offscreen canvas
-  const rad = (rotationDeg * Math.PI) / 180;
-  const sin = Math.abs(Math.sin(rad));
-  const cos = Math.abs(Math.cos(rad));
-  const rotW = Math.round(image.naturalWidth * cos + image.naturalHeight * sin);
-  const rotH = Math.round(image.naturalWidth * sin + image.naturalHeight * cos);
+  let cropX: number;
+  let cropY: number;
+  let cropW: number;
+  let cropH: number;
 
-  const rotatedCanvas = document.createElement('canvas');
-  rotatedCanvas.width = rotW;
-  rotatedCanvas.height = rotH;
-  const rCtx = rotatedCanvas.getContext('2d');
-  if (!rCtx) throw new Error('Canvas context unavailable');
-
-  rCtx.translate(rotW / 2, rotH / 2);
-  rCtx.rotate(rad);
-  if (enhanceScan) {
-    rCtx.filter = 'contrast(1.22) brightness(1.05) saturate(0.85)';
+  if (crop.unit === '%') {
+    cropX = Math.round((crop.x / 100) * natW);
+    cropY = Math.round((crop.y / 100) * natH);
+    cropW = Math.round((crop.width / 100) * natW);
+    cropH = Math.round((crop.height / 100) * natH);
+  } else {
+    const safeDispW = Math.max(1, displayedWidth);
+    const safeDispH = Math.max(1, displayedHeight);
+    const scaleX = natW / safeDispW;
+    const scaleY = natH / safeDispH;
+    cropX = Math.round(crop.x * scaleX);
+    cropY = Math.round(crop.y * scaleY);
+    cropW = Math.round(crop.width * scaleX);
+    cropH = Math.round(crop.height * scaleY);
   }
-  rCtx.drawImage(image, -image.naturalWidth / 2, -image.naturalHeight / 2);
 
-  // Scale crop coordinates from displayed dimensions to rotated natural dimensions
-  const scaleX = rotW / displayedWidth;
-  const scaleY = rotH / displayedHeight;
-
-  const cropX = Math.max(0, Math.round(crop.x * scaleX));
-  const cropY = Math.max(0, Math.round(crop.y * scaleY));
-  const cropW = Math.max(1, Math.round(crop.width * scaleX));
-  const cropH = Math.max(1, Math.round(crop.height * scaleY));
+  // Clamp strictly inside natural image bounds
+  cropX = Math.max(0, Math.min(cropX, natW - 1));
+  cropY = Math.max(0, Math.min(cropY, natH - 1));
+  cropW = Math.max(1, Math.min(cropW, natW - cropX));
+  cropH = Math.max(1, Math.min(cropH, natH - cropY));
 
   const outCanvas = document.createElement('canvas');
   outCanvas.width = cropW;
@@ -73,7 +108,11 @@ export async function exportCroppedImage(params: {
 
   oCtx.fillStyle = '#ffffff';
   oCtx.fillRect(0, 0, cropW, cropH);
-  oCtx.drawImage(rotatedCanvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+
+  if (enhanceScan) {
+    oCtx.filter = 'contrast(1.22) brightness(1.05) saturate(0.85)';
+  }
+  oCtx.drawImage(image, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
 
   const targetMime = mimeType === 'image/png' ? 'image/png' : 'image/jpeg';
   const blob: Blob = await new Promise((resolve, reject) => {

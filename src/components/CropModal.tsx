@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import ReactCrop, { type Crop, type PixelCrop, centerCrop, makeAspectCrop } from 'react-image-crop';
-import { Check, ChevronLeft, ChevronRight, RotateCw, Sparkles, X } from 'lucide-react';
+import ReactCrop, { type Crop, type PercentCrop, centerCrop, makeAspectCrop } from 'react-image-crop';
+import { Check, ChevronLeft, ChevronRight, Maximize2, RotateCw, Sparkles, X } from 'lucide-react';
 import type { Lang, StagedItem } from '../types';
 import { COPY } from '../utils/i18n';
-import { exportCroppedImage } from '../utils/cropHelper';
+import { createRotatedImageUrl, exportCroppedImage } from '../utils/cropHelper';
 import { renderPdfPageToDataUrl } from '../utils/pdfHelper';
 
 interface CropModalProps {
@@ -20,34 +20,40 @@ const ASPECT_OPTIONS = [
   { key: 'square', value: 1 },
 ] as const;
 
-function defaultCenteredCrop(width: number, height: number, aspect?: number): Crop {
-  if (!aspect) {
+function defaultCenteredCrop(width: number, height: number, aspect?: number): PercentCrop {
+  if (!aspect || width <= 0 || height <= 0) {
     return {
       unit: '%',
-      x: 8,
-      y: 8,
-      width: 84,
-      height: 84,
+      x: 6,
+      y: 6,
+      width: 88,
+      height: 88,
     };
   }
-  return centerCrop(
-    makeAspectCrop({ unit: '%', width: 84 }, aspect, width, height),
-    width,
-    height
-  );
+
+  // Choose width or height constraint so the aspect box always fits inside 100%
+  const imageAspect = width / height;
+  const seed =
+    imageAspect > aspect
+      ? { unit: '%' as const, height: 86 }
+      : { unit: '%' as const, width: 86 };
+
+  return centerCrop(makeAspectCrop(seed, aspect, width, height), width, height);
 }
 
 export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
   const t = COPY[lang];
   const imgRef = useRef<HTMLImageElement | null>(null);
 
-  const [sourceUrl, setSourceUrl] = useState<string | null>(null);
+  const [baseUrl, setBaseUrl] = useState<string | null>(null);
+  const [displayUrl, setDisplayUrl] = useState<string | null>(null);
   const [pdfPage, setPdfPage] = useState(1);
   const [pdfPageCount, setPdfPageCount] = useState(1);
   const [loadingPage, setLoadingPage] = useState(() => item?.kind === 'pdf');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [crop, setCrop] = useState<Crop>();
-  const [completedCrop, setCompletedCrop] = useState<PixelCrop>();
+  const [percentCrop, setPercentCrop] = useState<PercentCrop>();
   const [aspectKey, setAspectKey] = useState<'free' | 'a4' | 'card' | 'square'>('free');
   const [rotation, setRotation] = useState(0);
   const [enhanceScan, setEnhanceScan] = useState(false);
@@ -55,12 +61,16 @@ export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
 
   const activeAspect = ASPECT_OPTIONS.find((a) => a.key === aspectKey)?.value;
 
+  // Load initial image or PDF page 1
   useEffect(() => {
     if (!item) return;
 
     if (item.kind === 'image') {
-      const url = URL.createObjectURL(item.originalFile);
-      const id = requestAnimationFrame(() => setSourceUrl(url));
+      const url = URL.createObjectURL(item.file);
+      const id = requestAnimationFrame(() => {
+        setBaseUrl(url);
+        setErrorMsg(null);
+      });
       return () => {
         cancelAnimationFrame(id);
         URL.revokeObjectURL(url);
@@ -72,8 +82,13 @@ export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
       renderPdfPageToDataUrl(item.originalFile, 1, 2.0)
         .then((res) => {
           if (cancelled) return;
-          setSourceUrl(res.dataUrl);
+          setBaseUrl(res.dataUrl);
           setPdfPageCount(res.pageCount);
+          setErrorMsg(null);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setErrorMsg(err instanceof Error ? err.message : 'Failed to render PDF page.');
         })
         .finally(() => {
           if (!cancelled) setLoadingPage(false);
@@ -84,13 +99,50 @@ export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
     }
   }, [item]);
 
+  // Produce physically rotated image URL whenever baseUrl or rotation changes
+  useEffect(() => {
+    if (!baseUrl) return;
+    if (rotation % 360 === 0) {
+      const id = requestAnimationFrame(() => setDisplayUrl(baseUrl));
+      return () => cancelAnimationFrame(id);
+    }
+
+    let cancelled = false;
+    let createdBlobUrl: string | null = null;
+    createRotatedImageUrl(baseUrl, rotation)
+      .then((rotated) => {
+        if (cancelled) {
+          if (rotated !== baseUrl && rotated.startsWith('blob:')) URL.revokeObjectURL(rotated);
+          return;
+        }
+        createdBlobUrl = rotated !== baseUrl ? rotated : null;
+        setDisplayUrl(rotated);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setErrorMsg(err instanceof Error ? err.message : 'Rotation failed.');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      if (createdBlobUrl && createdBlobUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(createdBlobUrl);
+      }
+    };
+  }, [baseUrl, rotation]);
+
   const handleChangePdfPage = async (nextPage: number) => {
     if (!item || item.kind !== 'pdf') return;
     setLoadingPage(true);
+    setErrorMsg(null);
     try {
       const res = await renderPdfPageToDataUrl(item.originalFile, nextPage, 2.0);
       setPdfPage(nextPage);
-      setSourceUrl(res.dataUrl);
+      setRotation(0);
+      setBaseUrl(res.dataUrl);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not load PDF page.');
     } finally {
       setLoadingPage(false);
     }
@@ -100,13 +152,7 @@ export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
     const { width, height } = e.currentTarget;
     const initial = defaultCenteredCrop(width, height, activeAspect);
     setCrop(initial);
-    setCompletedCrop({
-      unit: 'px',
-      x: (initial.x / 100) * width,
-      y: (initial.y / 100) * height,
-      width: (initial.width / 100) * width,
-      height: (initial.height / 100) * height,
-    });
+    setPercentCrop(initial);
   };
 
   const handleSelectAspect = (key: 'free' | 'a4' | 'card' | 'square') => {
@@ -116,32 +162,43 @@ export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
     const nextAspect = ASPECT_OPTIONS.find((a) => a.key === key)?.value;
     const nextCrop = defaultCenteredCrop(width, height, nextAspect);
     setCrop(nextCrop);
-    setCompletedCrop({
-      unit: 'px',
-      x: (nextCrop.x / 100) * width,
-      y: (nextCrop.y / 100) * height,
-      width: (nextCrop.width / 100) * width,
-      height: (nextCrop.height / 100) * height,
-    });
+    setPercentCrop(nextCrop);
+  };
+
+  const handleSelectFull = () => {
+    setAspectKey('free');
+    const full: PercentCrop = { unit: '%', x: 0, y: 0, width: 100, height: 100 };
+    setCrop(full);
+    setPercentCrop(full);
   };
 
   const handleApply = async () => {
-    if (!item || !sourceUrl || !imgRef.current || !completedCrop) return;
+    if (!item || !displayUrl || !imgRef.current) return;
+    const activeCrop = percentCrop && percentCrop.width > 0 && percentCrop.height > 0
+      ? percentCrop
+      : crop;
+    if (!activeCrop || activeCrop.width <= 0 || activeCrop.height <= 0) {
+      setErrorMsg(lang === 'hi' ? 'कृपया क्रॉप करने के लिए एरिया चुनें।' : 'Please select an area to crop.');
+      return;
+    }
+
     setSaving(true);
+    setErrorMsg(null);
     try {
       const { width, height } = imgRef.current;
       const out = await exportCroppedImage({
-        imageSrc: sourceUrl,
-        crop: completedCrop,
+        imageSrc: displayUrl,
+        crop: activeCrop,
         displayedWidth: width,
         displayedHeight: height,
-        rotationDeg: rotation,
         enhanceScan,
         fileName: item.kind === 'pdf' ? `${item.name}_page${pdfPage}` : item.name,
         mimeType: item.kind === 'pdf' ? 'image/png' : 'image/jpeg',
       });
       onApply(item.id, out.file, out.previewUrl);
       onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to crop image.');
     } finally {
       setSaving(false);
     }
@@ -198,6 +255,16 @@ export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
                 {label}
               </button>
             ))}
+
+            <button
+              type="button"
+              onClick={handleSelectFull}
+              className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-white px-2.5 text-xs font-semibold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100 sm:text-sm"
+              title="Select Full Page"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+              {lang === 'hi' ? 'पूरा पेज' : 'Full'}
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -225,10 +292,18 @@ export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
           </div>
         </div>
 
+        {errorMsg && (
+          <div className="border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-800 sm:px-6">
+            {errorMsg}
+          </div>
+        )}
+
         {/* Crop Canvas Area */}
         <div className="relative flex min-h-[280px] flex-1 items-center justify-center overflow-auto bg-slate-900 p-3 sm:p-6">
-          {loadingPage || !sourceUrl ? (
-            <div className="text-sm font-medium text-slate-300">Loading preview...</div>
+          {loadingPage || !displayUrl ? (
+            <div className="text-sm font-medium text-slate-300">
+              {errorMsg ? errorMsg : 'Loading preview...'}
+            </div>
           ) : (
             <div
               className="flex items-center justify-center"
@@ -238,22 +313,29 @@ export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
             >
               <ReactCrop
                 crop={crop}
-                onChange={(c) => setCrop(c)}
-                onComplete={(c) => setCompletedCrop(c)}
+                onChange={(pixelC, percentC) => {
+                  setCrop(pixelC);
+                  setPercentCrop(percentC);
+                }}
+                onComplete={(_pixelC, percentC) => {
+                  if (percentC.width > 0 && percentC.height > 0) {
+                    setPercentCrop(percentC);
+                  }
+                }}
                 aspect={activeAspect}
-                minWidth={24}
-                minHeight={24}
+                minWidth={20}
+                minHeight={20}
               >
                 <img
                   ref={imgRef}
-                  src={sourceUrl}
+                  src={displayUrl}
                   alt={item.name}
                   onLoad={handleImageLoad}
+                  className="block max-w-full select-none"
                   style={{
-                    maxHeight: '56dvh',
+                    maxHeight: '55dvh',
                     width: 'auto',
-                    transform: `rotate(${rotation}deg)`,
-                    transition: 'transform 180ms ease',
+                    height: 'auto',
                   }}
                 />
               </ReactCrop>
@@ -302,7 +384,7 @@ export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
           </button>
           <button
             type="button"
-            disabled={saving || loadingPage}
+            disabled={saving || loadingPage || !displayUrl}
             onClick={handleApply}
             className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-teal-600 px-6 text-sm font-bold text-white shadow-sm transition hover:bg-teal-700 disabled:opacity-60"
           >
