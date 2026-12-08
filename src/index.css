@@ -1,0 +1,72 @@
+@import "tailwindcss";
+@import "react-image-crop/dist/ReactCrop.css";
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html,
+  body {
+    max-width: 100%;
+    overflow-x: clip;
+    scroll-behavior: smooth;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: #f6f7fb;
+    color: #0f172a;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+  }
+
+  img,
+  video,
+  svg,
+  canvas {
+    max-width: 100%;
+  }
+}
+
+.container-fluid {
+  width: 100%;
+  max-width: min(100% - 1.5rem, 1280px);
+  margin-inline: auto;
+  padding-inline: clamp(0.75rem, 2.5vw, 2rem);
+}
+
+.grid-auto-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: clamp(0.875rem, 2vw, 1.35rem);
+  width: 100%;
+}
+
+.title-hero {
+  font-size: clamp(1.5rem, 3vw + 0.6rem, 2.35rem);
+  line-height: 1.15;
+}
+
+.title-section {
+  font-size: clamp(1.125rem, 1.5vw + 0.45rem, 1.45rem);
+  line-height: 1.25;
+}
+
+/* Crisp ReactCrop handles for touch & desktop */
+.ReactCrop__drag-handle {
+  width: 14px !important;
+  height: 14px !important;
+  background-color: #ffffff !important;
+  border: 2px solid #0f766e !important;
+  border-radius: 3px !important;
+}
+
+.ReactCrop__crop-selection {
+  border: 2px dashed #14b8a6 !important;
+}
