@@ -21,7 +21,11 @@ const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 /**
  * Google Apps Script bridge supporting nested Client/Work folders and live Drive browsing.
  */
-export const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
+export const APPS_SCRIPT_TEMPLATE = `function doGet() {
+  return jsonOut({ ok: true, message: "SnapDrive v2 is LIVE and accessible!" });
+}
+
+function doPost(e) {
   try {
     var data = JSON.parse(e.postData.contents);
     if (data.action === "ping") {

@@ -47,10 +47,12 @@ import { generateSampleDocuments } from './utils/sampleDocs';
 const CONFIG_STORAGE_KEY = 'snapdrive_config_v1';
 const HISTORY_STORAGE_KEY = 'snapdrive_quick_tags_v1';
 const SAVED_FILES_STORAGE_KEY = 'snapdrive_saved_history_v1';
-const OLD_APPS_SCRIPT_URL =
-  'https://script.google.com/macros/s/AKfycby4AtQBSrWMAWCwhyR2YY-bmS8758JvcB1CJkugIrb1sg_S--WzlqVC2SiXmdNwX8Pl/exec';
+const OLD_APPS_SCRIPT_URLS = new Set([
+  'https://script.google.com/macros/s/AKfycby4AtQBSrWMAWCwhyR2YY-bmS8758JvcB1CJkugIrb1sg_S--WzlqVC2SiXmdNwX8Pl/exec',
+  'https://script.google.com/macros/s/AKfycby20Zpm9DO_u4pk6f_bS9IUomSa6MHqcO3Iqs1wVRNIsFOdRO_E1r1Dnpet1jL6yQb5/exec',
+]);
 const DEFAULT_APPS_SCRIPT_URL =
-  'https://script.google.com/macros/s/AKfycby20Zpm9DO_u4pk6f_bS9IUomSa6MHqcO3Iqs1wVRNIsFOdRO_E1r1Dnpet1jL6yQb5/exec';
+  'https://script.google.com/macros/s/AKfycbxJAH4AKeAjsPW4fZEai8iOIrYOWPZWSmbMO_M3BkThGHzI-yoIYB5Uv339PMIPMMMY/exec';
 
 interface TagHistory {
   clients: string[];
@@ -91,7 +93,7 @@ function loadSavedConfig(): DriveConfig {
       const parsed = JSON.parse(raw) as Partial<DriveConfig>;
       const savedUrl = parsed.appsScriptUrl?.trim() || '';
       const resolvedUrl =
-        !savedUrl || savedUrl === OLD_APPS_SCRIPT_URL ? envScriptUrl : savedUrl;
+        !savedUrl || OLD_APPS_SCRIPT_URLS.has(savedUrl) ? envScriptUrl : savedUrl;
       return {
         mode: parsed.mode || (envClientId ? 'oauth' : 'apps_script'),
         appsScriptUrl: resolvedUrl,
