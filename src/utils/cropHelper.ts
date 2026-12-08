@@ -82,82 +82,98 @@ export async function rotateImageFile90(
 }
 
 /**
- * Smart 1-click border detector: samples outer edge pixels and returns a tight PercentCrop
- * around the document/content when uniform margins or desk backgrounds are detected.
+ * Smart 1-click outer border detector: scans inward from the 4 edges to trim genuine
+ * desk/table/colored margins while never collapsing white document paper into middle text.
  */
 export async function detectDocumentBoundsPercent(imageSrc: string): Promise<PercentCrop> {
+  const safeFull: PercentCrop = { unit: '%', x: 1.5, y: 1.5, width: 97, height: 97 };
   const image = await loadImage(imageSrc);
   const sampleMax = 240;
   const scale = Math.min(1, sampleMax / Math.max(image.naturalWidth, image.naturalHeight));
-  const w = Math.max(16, Math.round(image.naturalWidth * scale));
-  const h = Math.max(16, Math.round(image.naturalHeight * scale));
+  const w = Math.max(20, Math.round(image.naturalWidth * scale));
+  const h = Math.max(20, Math.round(image.naturalHeight * scale));
 
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return { unit: '%', x: 5, y: 5, width: 90, height: 90 };
+  if (!ctx) return safeFull;
 
   ctx.drawImage(image, 0, 0, w, h);
   const data = ctx.getImageData(0, 0, w, h).data;
 
-  // Sample average edge color from the 4 corners
+  // Sample 4 corners to see if there is a uniform outer desk/margin
   const corners = [
-    [1, 1],
-    [w - 2, 1],
-    [1, h - 2],
-    [w - 2, h - 2],
+    [2, 2],
+    [w - 3, 2],
+    [2, h - 3],
+    [w - 3, h - 3],
   ];
-  let bgR = 0;
-  let bgG = 0;
-  let bgB = 0;
-  for (const [cx, cy] of corners) {
+  const cornerColors = corners.map(([cx, cy]) => {
     const idx = (cy * w + cx) * 4;
-    bgR += data[idx];
-    bgG += data[idx + 1];
-    bgB += data[idx + 2];
-  }
-  bgR /= corners.length;
-  bgG /= corners.length;
-  bgB /= corners.length;
+    return [data[idx], data[idx + 1], data[idx + 2]];
+  });
 
-  const diffThreshold = 26;
-  const isContent = (x: number, y: number) => {
+  const bgR = cornerColors.reduce((s, c) => s + c[0], 0) / 4;
+  const bgG = cornerColors.reduce((s, c) => s + c[1], 0) / 4;
+  const bgB = cornerColors.reduce((s, c) => s + c[2], 0) / 4;
+
+  // If corners don't match each other, there is no uniform outer border
+  const maxCornerSpread = Math.max(
+    ...cornerColors.map(
+      ([r, g, b]) => Math.abs(r - bgR) + Math.abs(g - bgG) + Math.abs(b - bgB)
+    )
+  );
+  if (maxCornerSpread > 75) return safeFull;
+
+  // Do NOT treat pure white paper edges as empty background (prevents shrinking to middle text!)
+  const avgBrightness = (bgR + bgG + bgB) / 3;
+  if (avgBrightness > 238) return safeFull;
+
+  const pixelDiffersFromBg = (x: number, y: number) => {
     const idx = (y * w + x) * 4;
-    const dr = Math.abs(data[idx] - bgR);
-    const dg = Math.abs(data[idx + 1] - bgG);
-    const db = Math.abs(data[idx + 2] - bgB);
-    return dr + dg + db > diffThreshold * 2;
+    return (
+      Math.abs(data[idx] - bgR) +
+      Math.abs(data[idx + 1] - bgG) +
+      Math.abs(data[idx + 2] - bgB) >
+      45
+    );
   };
 
-  let minX = w;
-  let minY = h;
-  let maxX = 0;
-  let maxY = 0;
+  // Scan inward from each edge until a row/col has >8% document pixels
+  const rowHasDoc = (y: number) => {
+    let count = 0;
+    for (let x = 0; x < w; x++) if (pixelDiffersFromBg(x, y)) count++;
+    return count > w * 0.08;
+  };
+  const colHasDoc = (x: number) => {
+    let count = 0;
+    for (let y = 0; y < h; y++) if (pixelDiffersFromBg(x, y)) count++;
+    return count > h * 0.08;
+  };
 
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      if (isContent(x, y)) {
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-      }
-    }
-  }
+  let top = 0;
+  while (top < h - 1 && !rowHasDoc(top)) top++;
+  let bottom = h - 1;
+  while (bottom > top && !rowHasDoc(bottom)) bottom--;
+  let left = 0;
+  while (left < w - 1 && !colHasDoc(left)) left++;
+  let right = w - 1;
+  while (right > left && !colHasDoc(right)) right--;
 
-  // Fallback if image has no clear uniform margin
-  if (maxX <= minX || maxY <= minY || (maxX - minX) < w * 0.15 || (maxY - minY) < h * 0.15) {
-    return { unit: '%', x: 5, y: 5, width: 90, height: 90 };
-  }
+  const boxW = right - left;
+  const boxH = bottom - top;
 
-  // Add tiny 1.5% breathing room around detected edges
-  const padX = Math.max(1, Math.round(w * 0.015));
-  const padY = Math.max(1, Math.round(h * 0.015));
-  const x0 = Math.max(0, minX - padX);
-  const y0 = Math.max(0, minY - padY);
-  const x1 = Math.min(w, maxX + padX);
-  const y1 = Math.min(h, maxY + padY);
+  // Never collapse below 40% of image dimensions
+  if (boxW < w * 0.4 || boxH < h * 0.4) return safeFull;
+
+  // Slight outward 1% margin so edges are never clipped
+  const padX = Math.max(1, Math.round(w * 0.01));
+  const padY = Math.max(1, Math.round(h * 0.01));
+  const x0 = Math.max(0, left - padX);
+  const y0 = Math.max(0, top - padY);
+  const x1 = Math.min(w, right + padX);
+  const y1 = Math.min(h, bottom + padY);
 
   return {
     unit: '%',

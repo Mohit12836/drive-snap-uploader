@@ -1465,6 +1465,26 @@ export default function App() {
         hasNext={Boolean(nextCroppableItem)}
         onClose={() => setCropTargetId(null)}
         onApply={handleApplyCrop}
+        onNextFile={() => {
+          if (nextCroppableItem) setCropTargetId(nextCroppableItem.id);
+          else setCropTargetId(null);
+        }}
+        onAddCroppedPage={(croppedFile, previewUrl) => {
+          setItems((prev) => [
+            ...prev,
+            {
+              id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              file: croppedFile,
+              originalFile: croppedFile,
+              name: croppedFile.name,
+              kind: 'image',
+              previewUrl,
+              cropped: true,
+              uploadStatus: 'idle',
+              uploadProgress: 0,
+            },
+          ]);
+        }}
       />
 
       <DriveSetupModal
