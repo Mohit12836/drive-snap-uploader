@@ -17,6 +17,7 @@ import {
   Plus,
   RotateCcw,
   Settings,
+  Sparkles,
   Trash2,
   UploadCloud,
   User,
@@ -31,6 +32,7 @@ import type {
   FileKind,
   Lang,
   OrganizationStyle,
+  SavedFileRecord,
   StagedItem,
 } from './types';
 import {
@@ -40,9 +42,11 @@ import {
 } from './utils/driveService';
 import { COPY } from './utils/i18n';
 import { mergeImagesToPdf, renderPdfPageToDataUrl } from './utils/pdfHelper';
+import { generateSampleDocuments } from './utils/sampleDocs';
 
 const CONFIG_STORAGE_KEY = 'snapdrive_config_v1';
 const HISTORY_STORAGE_KEY = 'snapdrive_quick_tags_v1';
+const SAVED_FILES_STORAGE_KEY = 'snapdrive_saved_history_v1';
 const DEFAULT_APPS_SCRIPT_URL =
   'https://script.google.com/macros/s/AKfycby4AtQBSrWMAWCwhyR2YY-bmS8758JvcB1CJkugIrb1sg_S--WzlqVC2SiXmdNwX8Pl/exec';
 
@@ -119,6 +123,19 @@ function loadTagHistory(): TagHistory {
   return { clients: [], works: ['KYC Docs', 'GST Filing', 'Billing'] };
 }
 
+function loadSavedHistory(): SavedFileRecord[] {
+  try {
+    const raw = localStorage.getItem(SAVED_FILES_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.slice(0, 24) : [];
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
 export default function App() {
   const [lang, setLang] = useState<Lang>('en');
   const t = COPY[lang];
@@ -130,6 +147,7 @@ export default function App() {
   const [items, setItems] = useState<StagedItem[]>([]);
   const [cropTargetId, setCropTargetId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [loadingDemo, setLoadingDemo] = useState(false);
 
   // Smart Folder Organization
   const [orgStyle, setOrgStyle] = useState<OrganizationStyle>('client_first');
@@ -142,6 +160,7 @@ export default function App() {
     url: string;
   } | null>(null);
   const [tagHistory, setTagHistory] = useState<TagHistory>(loadTagHistory);
+  const [savedHistory, setSavedHistory] = useState<SavedFileRecord[]>(loadSavedHistory);
 
   const [mergeImages, setMergeImages] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -172,6 +191,26 @@ export default function App() {
       // ignore
     }
   }, [tagHistory]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SAVED_FILES_STORAGE_KEY, JSON.stringify(savedHistory));
+    } catch {
+      // ignore
+    }
+  }, [savedHistory]);
+
+  const handleLoadSampleDocs = async () => {
+    setLoadingDemo(true);
+    try {
+      const sampleFiles = await generateSampleDocuments();
+      await addFiles(sampleFiles);
+      if (!clientName.trim()) setClientName('Rahul Sharma');
+      if (!workName.trim()) setWorkName('GST Filing');
+    } finally {
+      setLoadingDemo(false);
+    }
+  };
 
   const addFiles = useCallback(async (fileList: FileList | File[]) => {
     const incoming = Array.from(fileList);
@@ -381,6 +420,9 @@ export default function App() {
       const imageItems = items.filter((it) => it.kind === 'image');
       const nonImageItems = items.filter((it) => it.kind !== 'image');
 
+      const newlySavedRecords: SavedFileRecord[] = [];
+      const folderPathLabel = folder.fullPath || folder.folderName;
+
       if (mergeImages && imageItems.length > 0) {
         setItems((prev) =>
           prev.map((it) =>
@@ -403,6 +445,16 @@ export default function App() {
             );
           },
         });
+        newlySavedRecords.push({
+          id: res.fileId || `${Date.now()}-merged`,
+          name: mergedPdf.name,
+          mimeType: 'application/pdf',
+          size: mergedPdf.size,
+          folderPath: folderPathLabel,
+          folderUrl: folder.folderUrl,
+          fileUrl: res.fileUrl,
+          savedAt: new Date().toISOString(),
+        });
         setItems((prev) =>
           prev.map((it) =>
             it.kind === 'image'
@@ -419,6 +471,7 @@ export default function App() {
       }
 
       const singleQueue = mergeImages ? nonImageItems : items;
+
       for (const item of singleQueue) {
         setItems((prev) =>
           prev.map((it) =>
@@ -426,17 +479,29 @@ export default function App() {
           )
         );
         try {
+          const finalFileName = item.name.trim() || item.file.name;
           const uploaded = await uploadFileToDrive({
             config,
             folderId: folder.folderId,
             file: item.file,
-            fileName: item.name.trim() || item.file.name,
+            fileName: finalFileName,
             accessToken: token,
             onProgress: (pct) => {
               setItems((prev) =>
                 prev.map((it) => (it.id === item.id ? { ...it, uploadProgress: pct } : it))
               );
             },
+          });
+          newlySavedRecords.push({
+            id: uploaded.fileId || `${Date.now()}-${item.id}`,
+            name: finalFileName,
+            mimeType: item.file.type || 'application/octet-stream',
+            size: item.file.size,
+            folderPath: folderPathLabel,
+            folderUrl: folder.folderUrl,
+            fileUrl: uploaded.fileUrl,
+            thumbnailDataUrl: item.previewUrl?.startsWith('data:') ? item.previewUrl : undefined,
+            savedAt: new Date().toISOString(),
           });
           setItems((prev) =>
             prev.map((it) =>
@@ -461,6 +526,9 @@ export default function App() {
         }
       }
 
+      if (newlySavedRecords.length > 0) {
+        setSavedHistory((prev) => [...newlySavedRecords, ...prev].slice(0, 24));
+      }
       setCreatedFolder(folder);
     } catch (err) {
       tokenRef.current = null;
@@ -563,6 +631,7 @@ export default function App() {
           <DriveBrowser
             config={config}
             lang={lang}
+            savedHistory={savedHistory}
             onOpenSetup={() => setSetupOpen(true)}
             onSelectFolderForUpload={(folder) => {
               setExistingFolder(folder);
@@ -668,6 +737,19 @@ export default function App() {
                   <Camera className="h-4 w-4 text-teal-600" />
                   {t.takePhoto}
                 </button>
+                <button
+                  type="button"
+                  disabled={loadingDemo}
+                  onClick={handleLoadSampleDocs}
+                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-5 text-sm font-bold text-amber-900 transition hover:bg-amber-100 active:scale-[0.98] disabled:opacity-60 sm:w-auto"
+                >
+                  <Sparkles className="h-4 w-4 text-amber-600" />
+                  {loadingDemo
+                    ? '...'
+                    : lang === 'hi'
+                      ? 'डमी फ़ाइलें टेस्ट करें (Demo)'
+                      : 'Try Sample Docs (Demo)'}
+                </button>
               </div>
             </section>
 
@@ -708,6 +790,13 @@ export default function App() {
                     </a>
                     <button
                       type="button"
+                      onClick={() => setActiveTab('manage')}
+                      className="min-h-[44px] rounded-xl border border-emerald-300 bg-white px-4 text-sm font-bold text-emerald-900 hover:bg-emerald-50"
+                    >
+                      {t.tabManage}
+                    </button>
+                    <button
+                      type="button"
                       onClick={handleClearAll}
                       className="min-h-[44px] rounded-xl border border-emerald-300 bg-white px-4 text-sm font-bold text-emerald-900 hover:bg-emerald-50"
                     >
@@ -715,6 +804,34 @@ export default function App() {
                     </button>
                   </div>
                 </div>
+
+                {/* Saved files summary one-by-one */}
+                {items.some((i) => i.uploadStatus === 'done') && (
+                  <div className="mt-4 grid gap-2 border-t border-emerald-200/80 pt-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {items
+                      .filter((i) => i.uploadStatus === 'done')
+                      .map((saved) => (
+                        <div
+                          key={saved.id}
+                          className="flex items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-xs shadow-xs"
+                        >
+                          <span className="truncate font-semibold text-slate-800">
+                            ✓ {saved.name}
+                          </span>
+                          {saved.driveWebLink && (
+                            <a
+                              href={saved.driveWebLink}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="shrink-0 font-bold text-emerald-700 underline"
+                            >
+                              Open ↗
+                            </a>
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                )}
               </section>
             )}
 

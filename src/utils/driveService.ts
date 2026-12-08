@@ -68,7 +68,7 @@ export const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
         var docIt = DriveApp.searchFiles("title contains '" + q + "' and trashed = false");
         while (docIt.hasNext() && items.length < 60) {
           var fl = docIt.next();
-          items.push({ id: fl.getId(), name: fl.getName(), isFolder: false, mimeType: fl.getMimeType(), url: fl.getUrl(), size: fl.getSize(), updatedAt: fl.getLastUpdated().toISOString() });
+          items.push({ id: fl.getId(), name: fl.getName(), isFolder: false, mimeType: fl.getMimeType(), url: fl.getUrl(), thumbnailUrl: "https://drive.google.com/thumbnail?id=" + fl.getId() + "&sz=w400", size: fl.getSize(), updatedAt: fl.getLastUpdated().toISOString() });
         }
         return jsonOut({ ok: true, items: items });
       }
@@ -81,7 +81,7 @@ export const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
       var files = target.getFiles();
       while (files.hasNext() && items.length < 120) {
         var fi = files.next();
-        items.push({ id: fi.getId(), name: fi.getName(), isFolder: false, mimeType: fi.getMimeType(), url: fi.getUrl(), size: fi.getSize(), updatedAt: fi.getLastUpdated().toISOString() });
+        items.push({ id: fi.getId(), name: fi.getName(), isFolder: false, mimeType: fi.getMimeType(), url: fi.getUrl(), thumbnailUrl: "https://drive.google.com/thumbnail?id=" + fi.getId() + "&sz=w400", size: fi.getSize(), updatedAt: fi.getLastUpdated().toISOString() });
       }
       return jsonOut({ ok: true, items: items, currentFolderName: target.getName(), currentFolderUrl: target.getUrl() });
     }
@@ -359,7 +359,7 @@ export async function listDriveItems(
 
   const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(
     q
-  )}&orderBy=folder,modifiedTime desc&pageSize=80&fields=files(id,name,mimeType,webViewLink,modifiedTime,size)`;
+  )}&orderBy=folder,modifiedTime desc&pageSize=80&fields=files(id,name,mimeType,webViewLink,thumbnailLink,modifiedTime,size)`;
 
   const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
   if (!res.ok) {
@@ -373,6 +373,7 @@ export async function listDriveItems(
       name: string;
       mimeType: string;
       webViewLink?: string;
+      thumbnailLink?: string;
       modifiedTime?: string;
       size?: string;
     }) => ({
@@ -385,6 +386,7 @@ export async function listDriveItems(
         (f.mimeType === 'application/vnd.google-apps.folder'
           ? `https://drive.google.com/drive/folders/${f.id}`
           : `https://drive.google.com/file/d/${f.id}/view`),
+      thumbnailUrl: f.thumbnailLink || `https://drive.google.com/thumbnail?id=${f.id}&sz=w400`,
       updatedAt: f.modifiedTime,
       size: f.size ? Number(f.size) : undefined,
     })

@@ -42,8 +42,21 @@ export interface DriveBrowserItem {
   isFolder: boolean;
   mimeType: string;
   url: string;
+  thumbnailUrl?: string;
   updatedAt?: string;
   size?: number;
+}
+
+export interface SavedFileRecord {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  folderPath: string;
+  folderUrl: string;
+  fileUrl: string;
+  thumbnailDataUrl?: string;
+  savedAt: string;
 }
 
 export type Lang = 'en' | 'hi';
