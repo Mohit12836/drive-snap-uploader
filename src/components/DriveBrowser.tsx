@@ -12,11 +12,13 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  Table2,
   UploadCloud,
 } from 'lucide-react';
-import type { DriveBrowserItem, DriveConfig, Lang, SavedFileRecord } from '../types';
+import type { DriveBrowserItem, DriveConfig, Lang, SavedFileRecord, SheetLogRow } from '../types';
 import {
   createDriveFolder,
+  fetchMasterSheetData,
   listDriveItems,
   requestGoogleAccessToken,
 } from '../utils/driveService';
@@ -212,6 +214,8 @@ export function DriveBrowser({
 
   const [newFolderName, setNewFolderName] = useState('');
   const [creating, setCreating] = useState(false);
+  const [sheetUrl, setSheetUrl] = useState<string | null>(null);
+  const [sheetRows, setSheetRows] = useState<SheetLogRow[]>([]);
 
   const currentCrumb = crumbs[crumbs.length - 1];
 
@@ -225,7 +229,15 @@ export function DriveBrowser({
         if (config.mode === 'oauth') {
           token = await requestGoogleAccessToken(config.googleClientId);
         }
-        const res = await listDriveItems(config, { folderId, query }, token);
+        const [res, sheetRes] = await Promise.all([
+          listDriveItems(config, { folderId, query }, token),
+          config.mode === 'apps_script'
+            ? fetchMasterSheetData(config).catch(() => ({ records: [], sets: null, sheetUrl: undefined }))
+            : Promise.resolve({ records: [] as SheetLogRow[], sets: null, sheetUrl: undefined }),
+        ]);
+        if (sheetRes.sheetUrl) setSheetUrl(sheetRes.sheetUrl);
+        if (sheetRes.records.length > 0) setSheetRows(sheetRes.records);
+
         if (res.needsScriptUpdate) {
           setNeedsUpdate(true);
           setItems([]);
@@ -286,6 +298,81 @@ export function DriveBrowser({
 
   return (
     <section className="space-y-6">
+      {/* Master Google Sheet Client Records */}
+      {(sheetUrl || sheetRows.length > 0) && (
+        <div className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                <Table2 className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
+                  {isHi
+                    ? 'Google Sheet मास्टर रिकॉर्ड (Client_Uploads_Log)'
+                    : 'Google Sheet Master Log (Client_Uploads_Log)'}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {isHi
+                    ? 'आपके सारे क्लाइंट, सेट और फ़ोल्डर लिंक इस शीट में ऑटो-सेव होते हैं।'
+                    : 'Every client batch & portal set is logged automatically in Google Sheets.'}
+                </p>
+              </div>
+            </div>
+
+            {sheetUrl && (
+              <a
+                href={sheetUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 sm:text-sm"
+              >
+                {isHi ? 'Google Sheet खोलें' : 'Open Master Sheet'}
+                <ExternalLink className="h-4 w-4" />
+              </a>
+            )}
+          </div>
+
+          {sheetRows.length > 0 && (
+            <div className="mt-4 overflow-x-auto rounded-xl border border-slate-100">
+              <table className="w-full min-w-[540px] text-left text-xs">
+                <thead className="bg-slate-50 text-slate-600">
+                  <tr>
+                    <th className="px-3 py-2 font-bold">{isHi ? 'क्लाइंट' : 'Client'}</th>
+                    <th className="px-3 py-2 font-bold">{isHi ? 'काम / सेट' : 'Work / Set'}</th>
+                    <th className="px-3 py-2 font-bold">{isHi ? 'फ़ाइलें' : 'Files'}</th>
+                    <th className="px-3 py-2 font-bold">{isHi ? 'समय' : 'Date'}</th>
+                    <th className="px-3 py-2 font-bold">{isHi ? 'लिंक' : 'Drive'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {sheetRows.slice(0, 12).map((row, i) => (
+                    <tr key={`${row.timestamp}-${i}`} className="hover:bg-slate-50/70">
+                      <td className="px-3 py-2 font-bold text-slate-900">{row.clientName}</td>
+                      <td className="px-3 py-2 text-slate-700">{row.workType}</td>
+                      <td className="px-3 py-2 font-semibold text-teal-700">{row.fileCount}</td>
+                      <td className="px-3 py-2 text-slate-500">{row.timestamp}</td>
+                      <td className="px-3 py-2">
+                        {row.folderUrl && (
+                          <a
+                            href={row.folderUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 font-bold text-emerald-700 underline"
+                          >
+                            Open <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Recently Saved Individual Files (From This App) */}
       {savedHistory.length > 0 && (
         <div className="space-y-3">

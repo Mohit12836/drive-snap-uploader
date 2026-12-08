@@ -46,6 +46,7 @@ import { convertAndCompressFile } from './utils/compressHelper';
 import { autoCleanImageFile, rotateImageFile90 } from './utils/cropHelper';
 import {
   ensureDriveFolderPath,
+  logUploadToMasterSheet,
   requestGoogleAccessToken,
   uploadFileToDrive,
 } from './utils/driveService';
@@ -186,6 +187,7 @@ export default function App() {
   const [isUploading, setIsUploading] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [createdFolder, setCreatedFolder] = useState<CreatedFolderResult | null>(null);
+  const [masterSheetUrl, setMasterSheetUrl] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -738,6 +740,16 @@ export default function App() {
 
       if (newlySavedRecords.length > 0) {
         setSavedHistory((prev) => [...newlySavedRecords, ...prev].slice(0, 24));
+        const sheetRes = await logUploadToMasterSheet(config, {
+          clientName: clientName.trim() || folder.folderName,
+          workType: workName.trim() || orgStyle,
+          folderPath: folderPathLabel,
+          fileCount: newlySavedRecords.length,
+          folderUrl: folder.folderUrl,
+          fileNames: newlySavedRecords.map((r) => r.name).join(', '),
+          fileLinks: newlySavedRecords.map((r) => `${r.name}: ${r.fileUrl}`).join('\n'),
+        });
+        if (sheetRes.sheetUrl) setMasterSheetUrl(sheetRes.sheetUrl);
       }
       setCreatedFolder(folder);
     } catch (err) {
@@ -1021,6 +1033,17 @@ export default function App() {
                       {t.openDriveFolder}
                       <ExternalLink className="h-4 w-4" />
                     </a>
+                    {masterSheetUrl && (
+                      <a
+                        href={masterSheetUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-teal-300 bg-white px-4 text-sm font-bold text-teal-900 hover:bg-teal-50"
+                      >
+                        {lang === 'hi' ? 'Master Sheet खोलें' : 'Open Sheet'}
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    )}
                     <button
                       type="button"
                       onClick={handleCopyWhatsAppSummary}

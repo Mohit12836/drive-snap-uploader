@@ -1,4 +1,10 @@
-import type { CreatedFolderResult, DriveBrowserItem, DriveConfig } from '../types';
+import type {
+  CreatedFolderResult,
+  DriveBrowserItem,
+  DriveConfig,
+  PortalSetPreset,
+  SheetLogRow,
+} from '../types';
 
 declare global {
   interface Window {
@@ -19,17 +25,23 @@ declare global {
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
 /**
- * Google Apps Script bridge supporting nested Client/Work folders and live Drive browsing.
+ * Google Apps Script v3 bridge:
+ * - Google Drive: nested Client/Work folders, file upload, live folder browsing
+ * - Google Sheets: auto-creates "SnapDrive_Master_Database" in Drive with
+ *   "Client_Uploads_Log" and "Portal_Sets_Config" tabs
  */
-export const APPS_SCRIPT_TEMPLATE = `function doGet() {
-  return jsonOut({ ok: true, message: "SnapDrive v2 is LIVE and accessible!" });
+export const APPS_SCRIPT_TEMPLATE = `var MASTER_SHEET_NAME = "SnapDrive_Master_Database";
+
+function doGet() {
+  return jsonOut({ ok: true, message: "SnapDrive v3 (Drive + Sheets) is LIVE!" });
 }
 
 function doPost(e) {
   try {
     var data = JSON.parse(e.postData.contents);
     if (data.action === "ping") {
-      return jsonOut({ ok: true, message: "SnapDrive v2 connected!" });
+      var ss = getOrCreateMasterSheet();
+      return jsonOut({ ok: true, message: "SnapDrive v3 connected!", sheetUrl: ss.getUrl() });
     }
     if (data.action === "createFolder") {
       var parent = data.parentFolderId
@@ -100,10 +112,111 @@ function doPost(e) {
         fileUrl: file.getUrl()
       });
     }
+    if (data.action === "logUpload") {
+      var ss = getOrCreateMasterSheet();
+      var logSheet = ss.getSheetByName("Client_Uploads_Log");
+      logSheet.appendRow([
+        new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }),
+        data.clientName || "-",
+        data.workType || "-",
+        data.folderPath || "-",
+        Number(data.fileCount || 0),
+        data.folderUrl || "",
+        data.fileNames || "",
+        data.fileLinks || ""
+      ]);
+      return jsonOut({ ok: true, sheetUrl: ss.getUrl() });
+    }
+    if (data.action === "saveSets") {
+      var ss2 = getOrCreateMasterSheet();
+      var setSheet = ss2.getSheetByName("Portal_Sets_Config");
+      var lastRow = setSheet.getLastRow();
+      if (lastRow > 1) {
+        setSheet.getRange(2, 1, lastRow - 1, 5).clearContent();
+      }
+      var sets = data.sets || [];
+      var nowStr = new Date().toISOString();
+      var rows = [];
+      for (var j = 0; j < sets.length; j++) {
+        var st = sets[j];
+        rows.push([st.id, st.name, st.workType, JSON.stringify(st.slots || []), nowStr]);
+      }
+      if (rows.length > 0) {
+        setSheet.getRange(2, 1, rows.length, 5).setValues(rows);
+      }
+      return jsonOut({ ok: true, sheetUrl: ss2.getUrl() });
+    }
+    if (data.action === "getSheetData") {
+      var ss3 = getOrCreateMasterSheet();
+      var logS = ss3.getSheetByName("Client_Uploads_Log");
+      var setS = ss3.getSheetByName("Portal_Sets_Config");
+      var logVals = logS.getDataRange().getValues();
+      var records = [];
+      for (var r = logVals.length - 1; r >= 1 && records.length < 100; r--) {
+        var row = logVals[r];
+        if (!row[0] && !row[1]) continue;
+        records.push({
+          timestamp: String(row[0] || ""),
+          clientName: String(row[1] || ""),
+          workType: String(row[2] || ""),
+          folderPath: String(row[3] || ""),
+          fileCount: Number(row[4] || 0),
+          folderUrl: String(row[5] || ""),
+          fileNames: String(row[6] || ""),
+          fileLinks: String(row[7] || "")
+        });
+      }
+      var setVals = setS.getDataRange().getValues();
+      var savedSets = [];
+      for (var k = 1; k < setVals.length; k++) {
+        var sr = setVals[k];
+        if (!sr[0]) continue;
+        try {
+          savedSets.push({
+            id: String(sr[0]),
+            name: String(sr[1]),
+            workType: String(sr[2] || sr[1]),
+            slots: JSON.parse(String(sr[3] || "[]"))
+          });
+        } catch (parseErr) {}
+      }
+      return jsonOut({
+        ok: true,
+        sheetUrl: ss3.getUrl(),
+        records: records,
+        sets: savedSets.length > 0 ? savedSets : null
+      });
+    }
     return jsonOut({ ok: false, error: "Unknown action" });
   } catch (err) {
     return jsonOut({ ok: false, error: String(err) });
   }
+}
+
+function getOrCreateMasterSheet() {
+  var existing = DriveApp.getFilesByName(MASTER_SHEET_NAME);
+  var ss;
+  if (existing.hasNext()) {
+    ss = SpreadsheetApp.open(existing.next());
+  } else {
+    ss = SpreadsheetApp.create(MASTER_SHEET_NAME);
+  }
+  var logSheet = ss.getSheetByName("Client_Uploads_Log");
+  if (!logSheet) {
+    var first = ss.getSheets()[0];
+    logSheet = first.getName() === "Sheet1" ? first.setName("Client_Uploads_Log") : ss.insertSheet("Client_Uploads_Log");
+    logSheet.appendRow(["Date & Time", "Client Name", "Work / Set", "Drive Folder Path", "Files", "Folder Link", "File Names", "File Links"]);
+    logSheet.getRange(1, 1, 1, 8).setFontWeight("bold").setBackground("#0f766e").setFontColor("#ffffff");
+    logSheet.setFrozenRows(1);
+  }
+  var setSheet = ss.getSheetByName("Portal_Sets_Config");
+  if (!setSheet) {
+    setSheet = ss.insertSheet("Portal_Sets_Config");
+    setSheet.appendRow(["Set ID", "Set Name", "Work Type", "Slots JSON", "Updated At"]);
+    setSheet.getRange(1, 1, 1, 5).setFontWeight("bold").setBackground("#1e293b").setFontColor("#ffffff");
+    setSheet.setFrozenRows(1);
+  }
+  return ss;
 }
 
 function getOrCreateChildFolder(parent, name) {
@@ -170,8 +283,83 @@ async function callAppsScript<T>(scriptUrl: string, payload: Record<string, unkn
   return data as T;
 }
 
-export async function testAppsScriptConnection(scriptUrl: string): Promise<void> {
-  await callAppsScript(scriptUrl, { action: 'ping' });
+export async function testAppsScriptConnection(
+  scriptUrl: string
+): Promise<{ sheetUrl?: string }> {
+  const res = await callAppsScript<{ sheetUrl?: string }>(scriptUrl, { action: 'ping' });
+  return { sheetUrl: res.sheetUrl };
+}
+
+export async function logUploadToMasterSheet(
+  config: DriveConfig,
+  payload: {
+    clientName: string;
+    workType: string;
+    folderPath: string;
+    fileCount: number;
+    folderUrl: string;
+    fileNames: string;
+    fileLinks: string;
+  }
+): Promise<{ sheetUrl?: string }> {
+  if (config.mode !== 'apps_script' || !config.appsScriptUrl.trim()) return {};
+  try {
+    const res = await callAppsScript<{ sheetUrl?: string }>(config.appsScriptUrl, {
+      action: 'logUpload',
+      ...payload,
+    });
+    return { sheetUrl: res.sheetUrl };
+  } catch {
+    // Non-blocking: older scripts without logUpload won't fail the Drive upload
+    return {};
+  }
+}
+
+export async function syncPortalSetsToSheet(
+  config: DriveConfig,
+  sets: PortalSetPreset[]
+): Promise<{ sheetUrl?: string; needsScriptUpdate?: boolean }> {
+  if (config.mode !== 'apps_script' || !config.appsScriptUrl.trim()) return {};
+  try {
+    const res = await callAppsScript<{ sheetUrl?: string }>(config.appsScriptUrl, {
+      action: 'saveSets',
+      sets,
+    });
+    return { sheetUrl: res.sheetUrl };
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('Unknown action')) {
+      return { needsScriptUpdate: true };
+    }
+    throw err;
+  }
+}
+
+export async function fetchMasterSheetData(config: DriveConfig): Promise<{
+  sheetUrl?: string;
+  records: SheetLogRow[];
+  sets: PortalSetPreset[] | null;
+  needsScriptUpdate?: boolean;
+}> {
+  if (config.mode !== 'apps_script' || !config.appsScriptUrl.trim()) {
+    return { records: [], sets: null };
+  }
+  try {
+    const res = await callAppsScript<{
+      sheetUrl?: string;
+      records?: SheetLogRow[];
+      sets?: PortalSetPreset[] | null;
+    }>(config.appsScriptUrl, { action: 'getSheetData' });
+    return {
+      sheetUrl: res.sheetUrl,
+      records: res.records || [],
+      sets: res.sets || null,
+    };
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('Unknown action')) {
+      return { records: [], sets: null, needsScriptUpdate: true };
+    }
+    throw err;
+  }
 }
 
 async function oauthFindOrCreateFolder(
@@ -290,7 +478,6 @@ export async function ensureDriveFolderPath(
         fullPath: res.fullPath || cleanParts.join(' / '),
       };
     } catch (err) {
-      // Graceful fallback if user hasn't updated their older Apps Script yet
       if (err instanceof Error && err.message.includes('Unknown action')) {
         return createDriveFolder(config, cleanParts.join(' - '), accessToken);
       }

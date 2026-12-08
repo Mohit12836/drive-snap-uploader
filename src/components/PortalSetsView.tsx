@@ -25,7 +25,10 @@ import type {
 import { convertAndCompressFile } from '../utils/compressHelper';
 import {
   ensureDriveFolderPath,
+  fetchMasterSheetData,
+  logUploadToMasterSheet,
   requestGoogleAccessToken,
+  syncPortalSetsToSheet,
   uploadFileToDrive,
 } from '../utils/driveService';
 
@@ -134,6 +137,9 @@ export function PortalSetsView({
   const [savingToDrive, setSavingToDrive] = useState(false);
   const [driveError, setDriveError] = useState<string | null>(null);
   const [savedFolder, setSavedFolder] = useState<CreatedFolderResult | null>(null);
+  const [sheetUrl, setSheetUrl] = useState<string | null>(null);
+  const [syncingSheet, setSyncingSheet] = useState(false);
+  const [sheetSyncNote, setSheetSyncNote] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -142,6 +148,54 @@ export function PortalSetsView({
       // ignore
     }
   }, [sets]);
+
+  // Pull cloud-saved Sets & Master Sheet URL on mount when Apps Script is connected
+  useEffect(() => {
+    if (!isDriveConfigured || config.mode !== 'apps_script') return;
+    let active = true;
+    fetchMasterSheetData(config)
+      .then((res) => {
+        if (!active) return;
+        if (res.sheetUrl) setSheetUrl(res.sheetUrl);
+        if (res.sets && res.sets.length > 0) {
+          setSets(res.sets);
+        }
+      })
+      .catch(() => {
+        // Non-blocking: local sets still work
+      });
+    return () => {
+      active = false;
+    };
+  }, [config, isDriveConfigured]);
+
+  const handleSyncSetsToSheet = async (setsToSync = sets) => {
+    if (!isDriveConfigured || config.mode !== 'apps_script') {
+      onOpenSetup();
+      return;
+    }
+    setSyncingSheet(true);
+    setSheetSyncNote(null);
+    try {
+      const res = await syncPortalSetsToSheet(config, setsToSync);
+      if (res.needsScriptUpdate) {
+        setSheetSyncNote(
+          isHi
+            ? 'Sheet सिंक के लिए Apps Script को v3 कोड से अपडेट करें।'
+            : 'Update Apps Script to v3 to sync sets to Google Sheet.'
+        );
+      } else {
+        if (res.sheetUrl) setSheetUrl(res.sheetUrl);
+        setSheetSyncNote(
+          isHi ? '✓ सारे सेट Google Sheet में सेव हो गए!' : '✓ All Sets synced to Google Sheet!'
+        );
+      }
+    } catch (err) {
+      setSheetSyncNote(err instanceof Error ? err.message : 'Sheet sync failed');
+    } finally {
+      setSyncingSheet(false);
+    }
+  };
 
   const activeSet = sets.find((s) => s.id === activeSetId) || sets[0];
 
@@ -238,11 +292,15 @@ export function PortalSetsView({
         { id: `s2-${Date.now()}`, label: 'ID Document', format: 'pdf', maxKB: 200 },
       ],
     };
-    setSets((prev) => [...prev, created]);
+    const nextSets = [...sets, created];
+    setSets(nextSets);
     setActiveSetId(created.id);
     setNewSetName('');
     setNewSetModal(false);
     setEditingSet(true);
+    if (isDriveConfigured && config.mode === 'apps_script') {
+      handleSyncSetsToSheet(nextSets);
+    }
   };
 
   const readyEntries = activeSet.slots
@@ -279,8 +337,9 @@ export function PortalSetsView({
       const pathParts = ['All_Clients', cName, activeSet.workType];
       const folder = await ensureDriveFolderPath(config, pathParts, token);
 
+      const uploadedLinks: string[] = [];
       for (const { entry } of readyEntries) {
-        await uploadFileToDrive({
+        const up = await uploadFileToDrive({
           config,
           folderId: folder.folderId,
           file: entry.file,
@@ -288,7 +347,20 @@ export function PortalSetsView({
           accessToken: token,
           onProgress: () => {},
         });
+        uploadedLinks.push(`${entry.file.name}: ${up.fileUrl}`);
       }
+
+      const logRes = await logUploadToMasterSheet(config, {
+        clientName: cName,
+        workType: activeSet.name,
+        folderPath: folder.fullPath || folder.folderName,
+        fileCount: readyEntries.length,
+        folderUrl: folder.folderUrl,
+        fileNames: readyEntries.map((r) => r.entry.file.name).join(', '),
+        fileLinks: uploadedLinks.join('\n'),
+      });
+      if (logRes.sheetUrl) setSheetUrl(logRes.sheetUrl);
+
       setSavedFolder(folder);
     } catch (err) {
       setDriveError(err instanceof Error ? err.message : 'Failed to save set to Google Drive.');
@@ -319,7 +391,38 @@ export function PortalSetsView({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setEditingSet((v) => !v)}
+              disabled={syncingSheet}
+              onClick={() => handleSyncSetsToSheet(sets)}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+            >
+              <CloudUpload className="h-3.5 w-3.5" />
+              {syncingSheet
+                ? '...'
+                : isHi
+                  ? 'सेट Sheet में सेव करें'
+                  : 'Save Sets to Sheet'}
+            </button>
+
+            {sheetUrl && (
+              <a
+                href={sheetUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                {isHi ? 'Master Sheet खोलें' : 'Open Master Sheet'}
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                if (editingSet && isDriveConfigured && config.mode === 'apps_script') {
+                  handleSyncSetsToSheet(sets);
+                }
+                setEditingSet((v) => !v);
+              }}
               className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition ${
                 editingSet
                   ? 'bg-slate-900 text-white'
@@ -346,6 +449,10 @@ export function PortalSetsView({
             </button>
           </div>
         </div>
+
+        {sheetSyncNote && (
+          <p className="mt-2 text-xs font-bold text-emerald-700">{sheetSyncNote}</p>
+        )}
 
         {/* Preset Pills */}
         <div className="mt-4 flex flex-wrap gap-2">

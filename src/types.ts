@@ -76,4 +76,15 @@ export interface PortalSetPreset {
   isCustom?: boolean;
 }
 
+export interface SheetLogRow {
+  timestamp: string;
+  clientName: string;
+  workType: string;
+  folderPath: string;
+  fileCount: number;
+  folderUrl: string;
+  fileNames: string;
+  fileLinks: string;
+}
+
 export type Lang = 'en' | 'hi';

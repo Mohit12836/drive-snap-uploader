@@ -15,7 +15,11 @@ export function DriveSetupModal({ open, config, lang, onClose, onSave }: DriveSe
   const [draft, setDraft] = useState<DriveConfig>(config);
   const [copied, setCopied] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [testResult, setTestResult] = useState<{
+    ok: boolean;
+    msg: string;
+    sheetUrl?: string;
+  } | null>(null);
 
   if (!open) return null;
 
@@ -31,10 +35,13 @@ export function DriveSetupModal({ open, config, lang, onClose, onSave }: DriveSe
     setTesting(true);
     setTestResult(null);
     try {
-      await testAppsScriptConnection(draft.appsScriptUrl);
+      const res = await testAppsScriptConnection(draft.appsScriptUrl);
       setTestResult({
         ok: true,
-        msg: isHi ? 'कनेक्शन सफल! अब आप सेव कर सकते हैं।' : 'Connected successfully! Ready to save.',
+        msg: isHi
+          ? 'कनेक्शन सफल! Google Drive और Master Sheet दोनों तैयार हैं।'
+          : 'Connected! Google Drive & Master Sheet are ready.',
+        sheetUrl: res.sheetUrl,
       });
     } catch (err) {
       setTestResult({
@@ -179,9 +186,25 @@ export function DriveSetupModal({ open, config, lang, onClose, onSave }: DriveSe
                   </button>
                 </div>
                 {testResult && (
-                  <p className={`mt-1.5 text-xs font-semibold ${testResult.ok ? 'text-emerald-600' : 'text-rose-600'}`}>
-                    {testResult.msg}
-                  </p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                    <p
+                      className={`text-xs font-semibold ${
+                        testResult.ok ? 'text-emerald-600' : 'text-rose-600'
+                      }`}
+                    >
+                      {testResult.msg}
+                    </p>
+                    {testResult.sheetUrl && (
+                      <a
+                        href={testResult.sheetUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-bold text-teal-700 underline"
+                      >
+                        Open Master Sheet <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
                 )}
               </div>
             </>
