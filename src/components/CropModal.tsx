@@ -1,16 +1,32 @@
 import { useEffect, useRef, useState } from 'react';
 import ReactCrop, { type Crop, type PercentCrop, centerCrop, makeAspectCrop } from 'react-image-crop';
-import { Check, ChevronLeft, ChevronRight, Maximize2, RotateCw, Sparkles, X } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Maximize2,
+  RotateCw,
+  Scissors,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import type { Lang, StagedItem } from '../types';
 import { COPY } from '../utils/i18n';
-import { createRotatedImageUrl, exportCroppedImage } from '../utils/cropHelper';
+import {
+  createRotatedImageUrl,
+  detectDocumentBoundsPercent,
+  exportCroppedImage,
+} from '../utils/cropHelper';
 import { renderPdfPageToDataUrl } from '../utils/pdfHelper';
 
 interface CropModalProps {
   item: StagedItem | null;
   lang: Lang;
+  positionLabel?: string;
+  hasNext?: boolean;
   onClose: () => void;
-  onApply: (itemId: string, croppedFile: File, previewUrl: string) => void;
+  onApply: (itemId: string, croppedFile: File, previewUrl: string, goNext?: boolean) => void;
 }
 
 const ASPECT_OPTIONS = [
@@ -24,14 +40,13 @@ function defaultCenteredCrop(width: number, height: number, aspect?: number): Pe
   if (!aspect || width <= 0 || height <= 0) {
     return {
       unit: '%',
-      x: 6,
-      y: 6,
-      width: 88,
-      height: 88,
+      x: 5,
+      y: 5,
+      width: 90,
+      height: 90,
     };
   }
 
-  // Choose width or height constraint so the aspect box always fits inside 100%
   const imageAspect = width / height;
   const seed =
     imageAspect > aspect
@@ -41,8 +56,16 @@ function defaultCenteredCrop(width: number, height: number, aspect?: number): Pe
   return centerCrop(makeAspectCrop(seed, aspect, width, height), width, height);
 }
 
-export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
+export function CropModal({
+  item,
+  lang,
+  positionLabel,
+  hasNext = false,
+  onClose,
+  onApply,
+}: CropModalProps) {
   const t = COPY[lang];
+  const isHi = lang === 'hi';
   const imgRef = useRef<HTMLImageElement | null>(null);
 
   const [baseUrl, setBaseUrl] = useState<string | null>(null);
@@ -61,7 +84,6 @@ export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
 
   const activeAspect = ASPECT_OPTIONS.find((a) => a.key === aspectKey)?.value;
 
-  // Load initial image or PDF page 1
   useEffect(() => {
     if (!item) return;
 
@@ -99,7 +121,6 @@ export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
     }
   }, [item]);
 
-  // Produce physically rotated image URL whenever baseUrl or rotation changes
   useEffect(() => {
     if (!baseUrl) return;
     if (rotation % 360 === 0) {
@@ -165,6 +186,14 @@ export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
     setPercentCrop(nextCrop);
   };
 
+  const handleAutoTrim = async () => {
+    if (!displayUrl) return;
+    setAspectKey('free');
+    const detected = await detectDocumentBoundsPercent(displayUrl);
+    setCrop(detected);
+    setPercentCrop(detected);
+  };
+
   const handleSelectFull = () => {
     setAspectKey('free');
     const full: PercentCrop = { unit: '%', x: 0, y: 0, width: 100, height: 100 };
@@ -172,13 +201,12 @@ export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
     setPercentCrop(full);
   };
 
-  const handleApply = async () => {
+  const handleApply = async (goNext = false) => {
     if (!item || !displayUrl || !imgRef.current) return;
-    const activeCrop = percentCrop && percentCrop.width > 0 && percentCrop.height > 0
-      ? percentCrop
-      : crop;
+    const activeCrop =
+      percentCrop && percentCrop.width > 0 && percentCrop.height > 0 ? percentCrop : crop;
     if (!activeCrop || activeCrop.width <= 0 || activeCrop.height <= 0) {
-      setErrorMsg(lang === 'hi' ? 'कृपया क्रॉप करने के लिए एरिया चुनें।' : 'Please select an area to crop.');
+      setErrorMsg(isHi ? 'कृपया क्रॉप एरिया चुनें।' : 'Please select an area to crop.');
       return;
     }
 
@@ -195,8 +223,8 @@ export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
         fileName: item.kind === 'pdf' ? `${item.name}_page${pdfPage}` : item.name,
         mimeType: item.kind === 'pdf' ? 'image/png' : 'image/jpeg',
       });
-      onApply(item.id, out.file, out.previewUrl);
-      onClose();
+      onApply(item.id, out.file, out.previewUrl, goNext);
+      if (!goNext) onClose();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to crop image.');
     } finally {
@@ -212,68 +240,50 @@ export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
       role="dialog"
       aria-modal="true"
     >
-      <div className="flex max-h-[94dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+      <div className="flex max-h-[95dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-6">
-          <div className="min-w-0">
-            <h2 className="truncate text-base font-bold text-slate-900 sm:text-lg">
-              {t.cropModalTitle}
-            </h2>
-            <p className="truncate text-xs text-slate-500">{item.name}</p>
+        <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-2.5 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {positionLabel && (
+              <span className="shrink-0 rounded-lg bg-teal-50 px-2.5 py-1 text-xs font-extrabold text-teal-700 ring-1 ring-teal-200">
+                {positionLabel}
+              </span>
+            )}
+            <div className="min-w-0">
+              <h2 className="truncate text-sm font-bold text-slate-900 sm:text-base">
+                {t.cropModalTitle}
+              </h2>
+              <p className="truncate text-xs text-slate-500">{item.name}</p>
+            </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-600 transition hover:bg-slate-100"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-600 transition hover:bg-slate-100"
             aria-label={t.cancel}
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-4 py-2.5 sm:px-6">
+        {/* Simple Light Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-3 py-2 sm:px-5">
           <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                ['free', t.aspectFree],
-                ['a4', t.aspectA4],
-                ['card', t.aspectCard],
-                ['square', t.aspectSquare],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => handleSelectAspect(key)}
-                className={`min-h-[38px] rounded-lg px-3 text-xs font-semibold transition sm:text-sm ${
-                  aspectKey === key
-                    ? 'bg-teal-600 text-white shadow-sm'
-                    : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-
             <button
               type="button"
-              onClick={handleSelectFull}
-              className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-white px-2.5 text-xs font-semibold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100 sm:text-sm"
-              title="Select Full Page"
+              onClick={handleAutoTrim}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-teal-600 px-3 text-xs font-bold text-white shadow-sm transition hover:bg-teal-700 sm:text-sm"
             >
-              <Maximize2 className="h-3.5 w-3.5" />
-              {lang === 'hi' ? 'पूरा पेज' : 'Full'}
+              <Scissors className="h-3.5 w-3.5" />
+              {isHi ? 'ऑटो बॉर्डर काटें' : 'Auto Crop'}
             </button>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setRotation((r) => (r + 90) % 360)}
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-white px-3 text-xs font-semibold text-slate-700 ring-1 ring-slate-200 transition hover:bg-slate-100 sm:text-sm"
             >
-              <RotateCw className="h-4 w-4" />
+              <RotateCw className="h-4 w-4 text-teal-600" />
               {t.rotate90}
             </button>
 
@@ -290,6 +300,38 @@ export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
               {t.enhanceDoc}
             </button>
           </div>
+
+          <div className="flex flex-wrap items-center gap-1">
+            {(
+              [
+                ['free', t.aspectFree],
+                ['a4', t.aspectA4],
+                ['card', t.aspectCard],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => handleSelectAspect(key)}
+                className={`min-h-[34px] rounded-lg px-2.5 text-xs font-semibold transition ${
+                  aspectKey === key
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={handleSelectFull}
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-white px-2.5 text-xs font-semibold text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100"
+              title="Reset to full page"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+              {isHi ? 'पूरा' : 'Full'}
+            </button>
+          </div>
         </div>
 
         {errorMsg && (
@@ -299,7 +341,7 @@ export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
         )}
 
         {/* Crop Canvas Area */}
-        <div className="relative flex min-h-[280px] flex-1 items-center justify-center overflow-auto bg-slate-900 p-3 sm:p-6">
+        <div className="relative flex min-h-[260px] flex-1 items-center justify-center overflow-auto bg-slate-900 p-3 sm:p-5">
           {loadingPage || !displayUrl ? (
             <div className="text-sm font-medium text-slate-300">
               {errorMsg ? errorMsg : 'Loading preview...'}
@@ -343,7 +385,7 @@ export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
           )}
         </div>
 
-        {/* PDF Page Switcher if PDF */}
+        {/* PDF Page Switcher */}
         {item.kind === 'pdf' && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-amber-50/70 px-4 py-2 text-xs text-amber-900 sm:px-6">
             <span>{t.pdfCropNote}</span>
@@ -373,8 +415,8 @@ export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
           </div>
         )}
 
-        {/* Footer */}
-        <div className="flex flex-col-reverse gap-2 border-t border-slate-200 bg-white px-4 py-3 sm:flex-row sm:justify-end sm:px-6">
+        {/* Footer with Done + Save & Next */}
+        <div className="flex flex-col-reverse gap-2 border-t border-slate-200 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <button
             type="button"
             onClick={onClose}
@@ -382,15 +424,34 @@ export function CropModal({ item, lang, onClose, onApply }: CropModalProps) {
           >
             {t.cancel}
           </button>
-          <button
-            type="button"
-            disabled={saving || loadingPage || !displayUrl}
-            onClick={handleApply}
-            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-teal-600 px-6 text-sm font-bold text-white shadow-sm transition hover:bg-teal-700 disabled:opacity-60"
-          >
-            <Check className="h-4 w-4" />
-            {saving ? '...' : t.applyCrop}
-          </button>
+
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <button
+              type="button"
+              disabled={saving || loadingPage || !displayUrl}
+              onClick={() => handleApply(false)}
+              className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-5 text-sm font-bold transition disabled:opacity-60 ${
+                hasNext
+                  ? 'border border-teal-600 bg-teal-50 text-teal-800 hover:bg-teal-100'
+                  : 'bg-teal-600 text-white shadow-sm hover:bg-teal-700'
+              }`}
+            >
+              <Check className="h-4 w-4" />
+              {saving ? '...' : t.applyCrop}
+            </button>
+
+            {hasNext && (
+              <button
+                type="button"
+                disabled={saving || loadingPage || !displayUrl}
+                onClick={() => handleApply(true)}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-teal-600 px-6 text-sm font-bold text-white shadow-sm transition hover:bg-teal-700 disabled:opacity-60"
+              >
+                {saving ? '...' : isHi ? 'सेव करके अगला खोलें' : 'Save & Next'}
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

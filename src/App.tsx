@@ -16,6 +16,7 @@ import {
   HardDrive,
   Plus,
   RotateCcw,
+  RotateCw,
   Settings,
   Sparkles,
   Trash2,
@@ -35,6 +36,7 @@ import type {
   SavedFileRecord,
   StagedItem,
 } from './types';
+import { rotateImageFile90 } from './utils/cropHelper';
 import {
   ensureDriveFolderPath,
   requestGoogleAccessToken,
@@ -269,7 +271,19 @@ export default function App() {
     }
   };
 
-  const handleApplyCrop = (itemId: string, croppedFile: File, previewUrl: string) => {
+  const croppableItems = items.filter((i) => i.kind === 'image' || i.kind === 'pdf');
+  const currentCropIndex = croppableItems.findIndex((i) => i.id === cropTargetId);
+  const nextCroppableItem =
+    currentCropIndex >= 0 && currentCropIndex + 1 < croppableItems.length
+      ? croppableItems[currentCropIndex + 1]
+      : null;
+
+  const handleApplyCrop = (
+    itemId: string,
+    croppedFile: File,
+    previewUrl: string,
+    goNext = false
+  ) => {
     setItems((prev) =>
       prev.map((it) => {
         if (it.id !== itemId) return it;
@@ -288,6 +302,34 @@ export default function App() {
         };
       })
     );
+    if (goNext && nextCroppableItem) {
+      setCropTargetId(nextCroppableItem.id);
+    }
+  };
+
+  const handleQuickRotate = async (itemId: string) => {
+    const target = items.find((i) => i.id === itemId);
+    if (!target || target.kind !== 'image') return;
+    try {
+      const res = await rotateImageFile90(target.file);
+      setItems((prev) =>
+        prev.map((it) => {
+          if (it.id !== itemId) return it;
+          if (it.previewUrl?.startsWith('blob:')) {
+            URL.revokeObjectURL(it.previewUrl);
+          }
+          return {
+            ...it,
+            file: res.file,
+            previewUrl: res.previewUrl,
+            cropped: true,
+            uploadStatus: 'idle',
+          };
+        })
+      );
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : 'Rotation failed');
+    }
   };
 
   const handleResetCrop = (itemId: string) => {
@@ -998,16 +1040,28 @@ export default function App() {
                             </button>
                           )}
 
+                          {item.kind === 'image' && (
+                            <button
+                              type="button"
+                              disabled={isUploading}
+                              onClick={() => handleQuickRotate(item.id)}
+                              title={t.rotate90}
+                              className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+                            >
+                              <RotateCw className="h-3.5 w-3.5 text-teal-600" />
+                              90°
+                            </button>
+                          )}
+
                           {item.cropped && (
                             <button
                               type="button"
                               disabled={isUploading}
                               onClick={() => handleResetCrop(item.id)}
                               title={t.resetBtn}
-                              className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                              className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-slate-200 px-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50"
                             >
                               <RotateCcw className="h-3.5 w-3.5" />
-                              {t.resetBtn}
                             </button>
                           )}
                         </div>
@@ -1217,6 +1271,10 @@ export default function App() {
         key={cropTargetId ?? 'closed'}
         item={cropTarget}
         lang={lang}
+        positionLabel={
+          currentCropIndex >= 0 ? `${currentCropIndex + 1} / ${croppableItems.length}` : undefined
+        }
+        hasNext={Boolean(nextCroppableItem)}
         onClose={() => setCropTargetId(null)}
         onApply={handleApplyCrop}
       />
