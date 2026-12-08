@@ -30,6 +30,8 @@ import { COPY } from './utils/i18n';
 import { mergeImagesToPdf, renderPdfPageToDataUrl } from './utils/pdfHelper';
 
 const CONFIG_STORAGE_KEY = 'snapdrive_config_v1';
+const DEFAULT_APPS_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycby4AtQBSrWMAWCwhyR2YY-bmS8758JvcB1CJkugIrb1sg_S--WzlqVC2SiXmdNwX8Pl/exec';
 
 function defaultFolderName(): string {
   const now = new Date();
@@ -58,15 +60,15 @@ function formatBytes(bytes: number): string {
 
 function loadSavedConfig(): DriveConfig {
   const envClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
-  const envScriptUrl = import.meta.env.VITE_APPS_SCRIPT_URL || '';
+  const envScriptUrl = import.meta.env.VITE_APPS_SCRIPT_URL || DEFAULT_APPS_SCRIPT_URL;
   try {
     const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<DriveConfig>;
       return {
         mode: parsed.mode || (envClientId ? 'oauth' : 'apps_script'),
-        appsScriptUrl: parsed.appsScriptUrl ?? envScriptUrl,
-        googleClientId: parsed.googleClientId ?? envClientId,
+        appsScriptUrl: parsed.appsScriptUrl?.trim() ? parsed.appsScriptUrl : envScriptUrl,
+        googleClientId: parsed.googleClientId?.trim() ? parsed.googleClientId : envClientId,
         parentFolderId: parsed.parentFolderId ?? '',
       };
     }

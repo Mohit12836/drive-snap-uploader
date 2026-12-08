@@ -101,6 +101,11 @@ async function callAppsScript<T>(scriptUrl: string, payload: Record<string, unkn
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(
+        `Apps Script returned ${res.status}. Open Apps Script → Deploy → Manage deployments → Edit → set "Who has access" to "Anyone" and click Deploy.`
+      );
+    }
     throw new Error(`Apps Script HTTP ${res.status}`);
   }
   const data = await res.json();
