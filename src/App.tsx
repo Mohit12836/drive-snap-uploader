@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Briefcase,
   Camera,
   CheckCircle2,
   CloudUpload,
@@ -8,6 +9,8 @@ import {
   ExternalLink,
   FileSpreadsheet,
   FileText,
+  Folder,
+  FolderOpen,
   FolderPlus,
   Globe,
   HardDrive,
@@ -16,13 +19,22 @@ import {
   Settings,
   Trash2,
   UploadCloud,
+  User,
   X,
 } from 'lucide-react';
 import { CropModal } from './components/CropModal';
+import { DriveBrowser } from './components/DriveBrowser';
 import { DriveSetupModal } from './components/DriveSetupModal';
-import type { CreatedFolderResult, DriveConfig, FileKind, Lang, StagedItem } from './types';
+import type {
+  CreatedFolderResult,
+  DriveConfig,
+  FileKind,
+  Lang,
+  OrganizationStyle,
+  StagedItem,
+} from './types';
 import {
-  createDriveFolder,
+  ensureDriveFolderPath,
   requestGoogleAccessToken,
   uploadFileToDrive,
 } from './utils/driveService';
@@ -30,8 +42,14 @@ import { COPY } from './utils/i18n';
 import { mergeImagesToPdf, renderPdfPageToDataUrl } from './utils/pdfHelper';
 
 const CONFIG_STORAGE_KEY = 'snapdrive_config_v1';
+const HISTORY_STORAGE_KEY = 'snapdrive_quick_tags_v1';
 const DEFAULT_APPS_SCRIPT_URL =
   'https://script.google.com/macros/s/AKfycby4AtQBSrWMAWCwhyR2YY-bmS8758JvcB1CJkugIrb1sg_S--WzlqVC2SiXmdNwX8Pl/exec';
+
+interface TagHistory {
+  clients: string[];
+  works: string[];
+}
 
 function defaultFolderName(): string {
   const now = new Date();
@@ -83,10 +101,29 @@ function loadSavedConfig(): DriveConfig {
   };
 }
 
+function loadTagHistory(): TagHistory {
+  try {
+    const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<TagHistory>;
+      return {
+        clients: Array.isArray(parsed.clients) ? parsed.clients.slice(0, 8) : [],
+        works: Array.isArray(parsed.works)
+          ? parsed.works.slice(0, 8)
+          : ['KYC Docs', 'GST Filing', 'Billing'],
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { clients: [], works: ['KYC Docs', 'GST Filing', 'Billing'] };
+}
+
 export default function App() {
   const [lang, setLang] = useState<Lang>('en');
   const t = COPY[lang];
 
+  const [activeTab, setActiveTab] = useState<'upload' | 'manage'>('upload');
   const [config, setConfig] = useState<DriveConfig>(loadSavedConfig);
   const [setupOpen, setSetupOpen] = useState(false);
 
@@ -94,9 +131,19 @@ export default function App() {
   const [cropTargetId, setCropTargetId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
+  // Smart Folder Organization
+  const [orgStyle, setOrgStyle] = useState<OrganizationStyle>('client_first');
+  const [clientName, setClientName] = useState('');
+  const [workName, setWorkName] = useState('');
   const [folderName, setFolderName] = useState<string>(defaultFolderName);
-  const [mergeImages, setMergeImages] = useState(false);
+  const [existingFolder, setExistingFolder] = useState<{
+    id: string;
+    name: string;
+    url: string;
+  } | null>(null);
+  const [tagHistory, setTagHistory] = useState<TagHistory>(loadTagHistory);
 
+  const [mergeImages, setMergeImages] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [createdFolder, setCreatedFolder] = useState<CreatedFolderResult | null>(null);
@@ -117,6 +164,14 @@ export default function App() {
       // ignore storage quota errors
     }
   }, [config]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(tagHistory));
+    } catch {
+      // ignore
+    }
+  }, [tagHistory]);
 
   const addFiles = useCallback(async (fileList: FileList | File[]) => {
     const incoming = Array.from(fileList);
@@ -141,7 +196,6 @@ export default function App() {
 
     setItems((prev) => [...prev, ...newItems]);
 
-    // Generate Page-1 thumbnails asynchronously for PDFs
     for (const item of newItems) {
       if (item.kind === 'pdf') {
         renderPdfPageToDataUrl(item.originalFile, 1, 1.1)
@@ -155,7 +209,7 @@ export default function App() {
             );
           })
           .catch(() => {
-            // Safe fallback: PDF icon displays if preview rendering fails
+            // Safe fallback
           });
       }
     }
@@ -260,6 +314,36 @@ export default function App() {
     }
   };
 
+  const getPlannedPathParts = (): string[] => {
+    const cleanClient = clientName.trim();
+    const cleanWork = workName.trim();
+
+    if (orgStyle === 'client_first') {
+      const parts = ['All_Clients'];
+      if (cleanClient) parts.push(cleanClient);
+      if (cleanWork) parts.push(cleanWork);
+      if (!cleanClient && !cleanWork) parts.push(defaultFolderName());
+      return parts;
+    }
+
+    if (orgStyle === 'work_first') {
+      const parts = ['All_Work'];
+      if (cleanWork) parts.push(cleanWork);
+      if (cleanClient) parts.push(cleanClient);
+      if (!cleanClient && !cleanWork) parts.push(defaultFolderName());
+      return parts;
+    }
+
+    return [folderName.trim() || defaultFolderName()];
+  };
+
+  const saveTagToHistory = (c: string, w: string) => {
+    setTagHistory((prev) => ({
+      clients: c ? [c, ...prev.clients.filter((x) => x.toLowerCase() !== c.toLowerCase())].slice(0, 8) : prev.clients,
+      works: w ? [w, ...prev.works.filter((x) => x.toLowerCase() !== w.toLowerCase())].slice(0, 8) : prev.works,
+    }));
+  };
+
   const handleSaveAllToDrive = async () => {
     if (items.length === 0) return;
 
@@ -278,10 +362,22 @@ export default function App() {
         tokenRef.current = token;
       }
 
-      const cleanFolderName = folderName.trim() || defaultFolderName();
-      const folder = await createDriveFolder(config, cleanFolderName, token);
+      let folder: CreatedFolderResult;
+      if (orgStyle === 'existing' && existingFolder) {
+        folder = {
+          folderId: existingFolder.id,
+          folderName: existingFolder.name,
+          folderUrl: existingFolder.url,
+          fullPath: existingFolder.name,
+        };
+      } else {
+        const pathParts = getPlannedPathParts();
+        if (orgStyle === 'client_first' || orgStyle === 'work_first') {
+          saveTagToHistory(clientName.trim(), workName.trim());
+        }
+        folder = await ensureDriveFolderPath(config, pathParts, token);
+      }
 
-      // Prepare upload queue (either individual files or merged images PDF + other docs)
       const imageItems = items.filter((it) => it.kind === 'image');
       const nonImageItems = items.filter((it) => it.kind !== 'image');
 
@@ -293,7 +389,7 @@ export default function App() {
         );
         const mergedPdf = await mergeImagesToPdf(
           imageItems.map((i) => i.file),
-          `${cleanFolderName}.pdf`
+          `${folder.folderName}.pdf`
         );
         const res = await uploadFileToDrive({
           config,
@@ -303,9 +399,7 @@ export default function App() {
           accessToken: token,
           onProgress: (pct) => {
             setItems((prev) =>
-              prev.map((it) =>
-                it.kind === 'image' ? { ...it, uploadProgress: pct } : it
-              )
+              prev.map((it) => (it.kind === 'image' ? { ...it, uploadProgress: pct } : it))
             );
           },
         });
@@ -340,9 +434,7 @@ export default function App() {
             accessToken: token,
             onProgress: (pct) => {
               setItems((prev) =>
-                prev.map((it) =>
-                  it.id === item.id ? { ...it, uploadProgress: pct } : it
-                )
+                prev.map((it) => (it.id === item.id ? { ...it, uploadProgress: pct } : it))
               );
             },
           });
@@ -380,6 +472,10 @@ export default function App() {
 
   const cropTarget = items.find((i) => i.id === cropTargetId) || null;
   const imageCount = items.filter((i) => i.kind === 'image').length;
+  const plannedPathDisplay =
+    orgStyle === 'existing' && existingFolder
+      ? existingFolder.name
+      : getPlannedPathParts().join(' / ');
 
   return (
     <div className="min-h-dvh bg-[#f5f7fb] text-slate-900">
@@ -398,7 +494,35 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* View Switcher */}
+            <div className="flex rounded-xl bg-slate-100 p-1">
+              <button
+                type="button"
+                onClick={() => setActiveTab('upload')}
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition sm:text-sm ${
+                  activeTab === 'upload'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <UploadCloud className="h-3.5 w-3.5 text-teal-600" />
+                {t.tabUpload}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('manage')}
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition sm:text-sm ${
+                  activeTab === 'manage'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <FolderOpen className="h-3.5 w-3.5 text-amber-600" />
+                {t.tabManage}
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => setLang((l) => (l === 'en' ? 'hi' : 'en'))}
@@ -420,7 +544,7 @@ export default function App() {
               {isDriveConfigured ? (
                 <>
                   <CheckCircle2 className="h-4 w-4" />
-                  <span>{t.driveConnected}</span>
+                  <span className="hidden sm:inline">{t.driveConnected}</span>
                   <Settings className="h-3.5 w-3.5 opacity-70" />
                 </>
               ) : (
@@ -435,390 +559,532 @@ export default function App() {
       </header>
 
       <main className="container-fluid py-5 sm:py-8">
-        {/* Hero + 3-Step Pills */}
-        <section className="mb-6 text-center sm:mb-8">
-          <div className="mb-3 flex flex-wrap items-center justify-center gap-2">
-            <span className="rounded-full bg-teal-50 px-3 py-1 text-xs font-bold text-teal-700 ring-1 ring-teal-200">
-              {t.step1Badge}
-            </span>
-            <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-700 ring-1 ring-indigo-200">
-              {t.step2Badge}
-            </span>
-            <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">
-              {t.step3Badge}
-            </span>
-          </div>
-          <h1 className="title-hero mx-auto max-w-3xl font-extrabold tracking-tight text-slate-900">
-            {t.heroTitle}
-          </h1>
-          <p className="mx-auto mt-2 max-w-2xl text-sm leading-relaxed text-slate-600 sm:text-base">
-            {t.heroDesc}
-          </p>
-        </section>
-
-        {/* Drive Not Connected Soft Banner */}
-        {!isDriveConfigured && (
-          <div className="mb-5 flex flex-col items-start justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3.5 sm:flex-row sm:items-center sm:px-5">
-            <p className="text-xs font-medium text-amber-950 sm:text-sm">{t.setupNeededHint}</p>
-            <button
-              type="button"
-              onClick={() => setSetupOpen(true)}
-              className="min-h-[40px] shrink-0 rounded-xl bg-amber-600 px-4 text-xs font-bold text-white shadow-sm transition hover:bg-amber-700 sm:text-sm"
-            >
-              {t.setupNow}
-            </button>
-          </div>
-        )}
-
-        {/* Hidden Inputs */}
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          accept="*/*"
-          className="hidden"
-          onChange={(e) => {
-            if (e.target.files) addFiles(e.target.files);
-            e.target.value = '';
-          }}
-        />
-        <input
-          ref={cameraInputRef}
-          type="file"
-          accept="image/*"
-          capture="environment"
-          className="hidden"
-          onChange={(e) => {
-            if (e.target.files) addFiles(e.target.files);
-            e.target.value = '';
-          }}
-        />
-
-        {/* Dropzone */}
-        <section
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDragging(true);
-          }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={handleDrop}
-          className={`rounded-3xl border-2 border-dashed p-6 text-center transition sm:p-10 ${
-            isDragging
-              ? 'border-teal-500 bg-teal-50/80 shadow-inner'
-              : 'border-slate-300 bg-white shadow-sm hover:border-teal-400'
-          }`}
-        >
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-teal-50 text-teal-600">
-            <UploadCloud className="h-7 w-7" />
-          </div>
-          <h2 className="mt-3 text-base font-bold text-slate-900 sm:text-lg">{t.dropTitle}</h2>
-          <p className="mt-1 text-xs text-slate-500 sm:text-sm">{t.dropSub}</p>
-
-          <div className="mt-5 flex flex-col items-center justify-center gap-2.5 sm:flex-row">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-teal-600 px-6 text-sm font-bold text-white shadow-sm transition hover:bg-teal-700 active:scale-[0.98] sm:w-auto"
-            >
-              <Plus className="h-5 w-5" />
-              {t.pickFiles}
-            </button>
-            <button
-              type="button"
-              onClick={() => cameraInputRef.current?.click()}
-              className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 text-sm font-bold text-slate-700 transition hover:bg-slate-50 active:scale-[0.98] sm:w-auto"
-            >
-              <Camera className="h-4 w-4 text-teal-600" />
-              {t.takePhoto}
-            </button>
-          </div>
-        </section>
-
-        {/* Global Error */}
-        {globalError && (
-          <div className="mt-5 flex items-start justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
-            <span>{globalError}</span>
-            <button type="button" onClick={() => setGlobalError(null)} className="shrink-0">
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        )}
-
-        {/* Success Banner */}
-        {createdFolder && (
-          <section className="mt-6 rounded-2xl border border-emerald-300 bg-gradient-to-r from-emerald-50 to-teal-50 p-5 shadow-sm">
-            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-              <div className="flex items-start gap-3">
-                <CheckCircle2 className="mt-0.5 h-7 w-7 shrink-0 text-emerald-600" />
-                <div>
-                  <h3 className="text-base font-extrabold text-emerald-950 sm:text-lg">
-                    {t.successTitle}
-                  </h3>
-                  <p className="mt-0.5 text-xs text-emerald-800 sm:text-sm">
-                    {t.successDesc} ({createdFolder.folderName})
-                  </p>
-                </div>
+        {activeTab === 'manage' ? (
+          <DriveBrowser
+            config={config}
+            lang={lang}
+            onOpenSetup={() => setSetupOpen(true)}
+            onSelectFolderForUpload={(folder) => {
+              setExistingFolder(folder);
+              setOrgStyle('existing');
+              setActiveTab('upload');
+            }}
+          />
+        ) : (
+          <>
+            {/* Hero + 3-Step Pills */}
+            <section className="mb-6 text-center sm:mb-8">
+              <div className="mb-3 flex flex-wrap items-center justify-center gap-2">
+                <span className="rounded-full bg-teal-50 px-3 py-1 text-xs font-bold text-teal-700 ring-1 ring-teal-200">
+                  {t.step1Badge}
+                </span>
+                <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-700 ring-1 ring-indigo-200">
+                  {t.step2Badge}
+                </span>
+                <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">
+                  {t.step3Badge}
+                </span>
               </div>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <a
-                  href={createdFolder.folderUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-700"
-                >
-                  {t.openDriveFolder}
-                  <ExternalLink className="h-4 w-4" />
-                </a>
+              <h1 className="title-hero mx-auto max-w-3xl font-extrabold tracking-tight text-slate-900">
+                {t.heroTitle}
+              </h1>
+              <p className="mx-auto mt-2 max-w-2xl text-sm leading-relaxed text-slate-600 sm:text-base">
+                {t.heroDesc}
+              </p>
+            </section>
+
+            {/* Drive Not Connected Soft Banner */}
+            {!isDriveConfigured && (
+              <div className="mb-5 flex flex-col items-start justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3.5 sm:flex-row sm:items-center sm:px-5">
+                <p className="text-xs font-medium text-amber-950 sm:text-sm">{t.setupNeededHint}</p>
                 <button
                   type="button"
-                  onClick={handleClearAll}
-                  className="min-h-[44px] rounded-xl border border-emerald-300 bg-white px-4 text-sm font-bold text-emerald-900 hover:bg-emerald-50"
+                  onClick={() => setSetupOpen(true)}
+                  className="min-h-[40px] shrink-0 rounded-xl bg-amber-600 px-4 text-xs font-bold text-white shadow-sm transition hover:bg-amber-700 sm:text-sm"
                 >
-                  {t.uploadMoreBtn}
+                  {t.setupNow}
                 </button>
               </div>
-            </div>
-          </section>
-        )}
+            )}
 
-        {/* Staged Files Section */}
-        {items.length === 0 ? (
-          <p className="mt-8 text-center text-xs text-slate-400 sm:text-sm">{t.emptyHint}</p>
-        ) : (
-          <section className="mt-7 space-y-5">
-            {/* Section Header */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <h2 className="title-section font-bold text-slate-900">
-                  {t.stagedTitle} ({items.length})
-                </h2>
+            {/* Hidden Inputs */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept="*/*"
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) addFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) addFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+
+            {/* Dropzone */}
+            <section
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={handleDrop}
+              className={`rounded-3xl border-2 border-dashed p-6 text-center transition sm:p-9 ${
+                isDragging
+                  ? 'border-teal-500 bg-teal-50/80 shadow-inner'
+                  : 'border-slate-300 bg-white shadow-sm hover:border-teal-400'
+              }`}
+            >
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-teal-50 text-teal-600">
+                <UploadCloud className="h-7 w-7" />
               </div>
-              <div className="flex items-center gap-2">
+              <h2 className="mt-3 text-base font-bold text-slate-900 sm:text-lg">{t.dropTitle}</h2>
+              <p className="mt-1 text-xs text-slate-500 sm:text-sm">{t.dropSub}</p>
+
+              <div className="mt-5 flex flex-col items-center justify-center gap-2.5 sm:flex-row">
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-teal-600 px-6 text-sm font-bold text-white shadow-sm transition hover:bg-teal-700 active:scale-[0.98] sm:w-auto"
                 >
-                  <Plus className="h-4 w-4 text-teal-600" />
-                  {t.addMore}
+                  <Plus className="h-5 w-5" />
+                  {t.pickFiles}
                 </button>
                 <button
                   type="button"
-                  disabled={isUploading}
-                  onClick={handleClearAll}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3.5 text-xs font-bold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                  onClick={() => cameraInputRef.current?.click()}
+                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 text-sm font-bold text-slate-700 transition hover:bg-slate-50 active:scale-[0.98] sm:w-auto"
                 >
-                  <Trash2 className="h-4 w-4" />
-                  {t.clearAll}
+                  <Camera className="h-4 w-4 text-teal-600" />
+                  {t.takePhoto}
                 </button>
               </div>
-            </div>
+            </section>
 
-            {/* Cards Grid */}
-            <div className="grid-auto-cards">
-              {items.map((item) => (
-                <article
-                  key={item.id}
-                  className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:shadow-md"
-                >
-                  {/* Thumbnail Area */}
-                  <div className="relative flex h-44 items-center justify-center overflow-hidden bg-slate-100">
-                    {item.previewUrl ? (
-                      <img
-                        src={item.previewUrl}
-                        alt={item.name}
-                        className="h-full w-full object-contain p-1.5"
-                      />
-                    ) : item.kind === 'pdf' ? (
-                      <div className="flex flex-col items-center gap-1.5 text-rose-600">
-                        <FileText className="h-12 w-12" />
-                        <span className="text-xs font-bold">PDF Document</span>
-                      </div>
-                    ) : (
-                      <div className="flex flex-col items-center gap-1.5 text-indigo-600">
-                        <FileSpreadsheet className="h-12 w-12" />
-                        <span className="text-xs font-bold uppercase">
-                          {item.name.split('.').pop() || 'FILE'}
-                        </span>
-                      </div>
-                    )}
+            {/* Global Error */}
+            {globalError && (
+              <div className="mt-5 flex items-start justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+                <span>{globalError}</span>
+                <button type="button" onClick={() => setGlobalError(null)} className="shrink-0">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            )}
 
-                    {/* Top Badges */}
-                    <div className="absolute left-2.5 top-2.5 flex flex-wrap gap-1.5">
-                      {item.cropped && (
-                        <span className="rounded-md bg-teal-600 px-2 py-0.5 text-[11px] font-bold text-white shadow-sm">
-                          ✓ {t.croppedBadge}
-                        </span>
-                      )}
-                      {item.kind === 'pdf' && (
-                        <span className="rounded-md bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white shadow-sm">
-                          PDF{item.pdfPageCount ? ` • ${item.pdfPageCount}p` : ''}
-                        </span>
-                      )}
+            {/* Success Banner */}
+            {createdFolder && (
+              <section className="mt-6 rounded-2xl border border-emerald-300 bg-gradient-to-r from-emerald-50 to-teal-50 p-5 shadow-sm">
+                <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                  <div className="flex items-start gap-3">
+                    <CheckCircle2 className="mt-0.5 h-7 w-7 shrink-0 text-emerald-600" />
+                    <div>
+                      <h3 className="text-base font-extrabold text-emerald-950 sm:text-lg">
+                        {t.successTitle}
+                      </h3>
+                      <p className="mt-0.5 text-xs text-emerald-800 sm:text-sm">
+                        {t.successDesc} ({createdFolder.fullPath || createdFolder.folderName})
+                      </p>
                     </div>
+                  </div>
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <a
+                      href={createdFolder.folderUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-700"
+                    >
+                      {t.openDriveFolder}
+                      <ExternalLink className="h-4 w-4" />
+                    </a>
+                    <button
+                      type="button"
+                      onClick={handleClearAll}
+                      className="min-h-[44px] rounded-xl border border-emerald-300 bg-white px-4 text-sm font-bold text-emerald-900 hover:bg-emerald-50"
+                    >
+                      {t.uploadMoreBtn}
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
 
-                    {/* Remove Button */}
+            {/* Staged Files Section */}
+            {items.length === 0 ? (
+              <p className="mt-8 text-center text-xs text-slate-400 sm:text-sm">{t.emptyHint}</p>
+            ) : (
+              <section className="mt-7 space-y-5">
+                {/* Section Header */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="title-section font-bold text-slate-900">
+                    {t.stagedTitle} ({items.length})
+                  </h2>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Plus className="h-4 w-4 text-teal-600" />
+                      {t.addMore}
+                    </button>
                     <button
                       type="button"
                       disabled={isUploading}
-                      onClick={() => handleRemoveItem(item.id)}
-                      className="absolute right-2.5 top-2.5 flex h-8 w-8 items-center justify-center rounded-lg bg-white/90 text-slate-600 shadow-sm backdrop-blur transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
-                      aria-label="Remove file"
+                      onClick={handleClearAll}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3.5 text-xs font-bold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
                     >
-                      <X className="h-4 w-4" />
+                      <Trash2 className="h-4 w-4" />
+                      {t.clearAll}
                     </button>
                   </div>
+                </div>
 
-                  {/* Body */}
-                  <div className="flex flex-1 flex-col justify-between gap-3 p-3.5">
-                    <div>
-                      <input
-                        type="text"
-                        value={item.name}
-                        disabled={isUploading}
-                        onChange={(e) =>
-                          setItems((prev) =>
-                            prev.map((it) =>
-                              it.id === item.id ? { ...it, name: e.target.value } : it
-                            )
-                          )
-                        }
-                        className="w-full truncate rounded-lg border border-transparent bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-900 outline-none focus:border-teal-500 focus:bg-white sm:text-sm"
-                      />
-                      <p className="mt-1 px-2 text-[11px] text-slate-500">
-                        {formatBytes(item.file.size)}
-                      </p>
-                    </div>
-
-                    {/* Progress or Action Buttons */}
-                    {item.uploadStatus === 'uploading' && (
-                      <div className="space-y-1">
-                        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                          <div
-                            className="h-full rounded-full bg-teal-600 transition-all duration-200"
-                            style={{ width: `${item.uploadProgress}%` }}
+                {/* Cards Grid */}
+                <div className="grid-auto-cards">
+                  {items.map((item) => (
+                    <article
+                      key={item.id}
+                      className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:shadow-md"
+                    >
+                      {/* Thumbnail Area */}
+                      <div className="relative flex h-44 items-center justify-center overflow-hidden bg-slate-100">
+                        {item.previewUrl ? (
+                          <img
+                            src={item.previewUrl}
+                            alt={item.name}
+                            className="h-full w-full object-contain p-1.5"
                           />
+                        ) : item.kind === 'pdf' ? (
+                          <div className="flex flex-col items-center gap-1.5 text-rose-600">
+                            <FileText className="h-12 w-12" />
+                            <span className="text-xs font-bold">PDF Document</span>
+                          </div>
+                        ) : (
+                          <div className="flex flex-col items-center gap-1.5 text-indigo-600">
+                            <FileSpreadsheet className="h-12 w-12" />
+                            <span className="text-xs font-bold uppercase">
+                              {item.name.split('.').pop() || 'FILE'}
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="absolute left-2.5 top-2.5 flex flex-wrap gap-1.5">
+                          {item.cropped && (
+                            <span className="rounded-md bg-teal-600 px-2 py-0.5 text-[11px] font-bold text-white shadow-sm">
+                              ✓ {t.croppedBadge}
+                            </span>
+                          )}
+                          {item.kind === 'pdf' && (
+                            <span className="rounded-md bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white shadow-sm">
+                              PDF{item.pdfPageCount ? ` • ${item.pdfPageCount}p` : ''}
+                            </span>
+                          )}
                         </div>
-                        <p className="text-right text-[11px] font-semibold text-teal-700">
-                          {item.uploadProgress}%
+
+                        <button
+                          type="button"
+                          disabled={isUploading}
+                          onClick={() => handleRemoveItem(item.id)}
+                          className="absolute right-2.5 top-2.5 flex h-8 w-8 items-center justify-center rounded-lg bg-white/90 text-slate-600 shadow-sm backdrop-blur transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
+                          aria-label="Remove file"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      {/* Body */}
+                      <div className="flex flex-1 flex-col justify-between gap-3 p-3.5">
+                        <div>
+                          <input
+                            type="text"
+                            value={item.name}
+                            disabled={isUploading}
+                            onChange={(e) =>
+                              setItems((prev) =>
+                                prev.map((it) =>
+                                  it.id === item.id ? { ...it, name: e.target.value } : it
+                                )
+                              )
+                            }
+                            className="w-full truncate rounded-lg border border-transparent bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-900 outline-none focus:border-teal-500 focus:bg-white sm:text-sm"
+                          />
+                          <p className="mt-1 px-2 text-[11px] text-slate-500">
+                            {formatBytes(item.file.size)}
+                          </p>
+                        </div>
+
+                        {item.uploadStatus === 'uploading' && (
+                          <div className="space-y-1">
+                            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                              <div
+                                className="h-full rounded-full bg-teal-600 transition-all duration-200"
+                                style={{ width: `${item.uploadProgress}%` }}
+                              />
+                            </div>
+                            <p className="text-right text-[11px] font-semibold text-teal-700">
+                              {item.uploadProgress}%
+                            </p>
+                          </div>
+                        )}
+
+                        {item.uploadStatus === 'done' && (
+                          <div className="flex items-center justify-between rounded-xl bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700">
+                            <span className="flex items-center gap-1.5">
+                              <CheckCircle2 className="h-4 w-4" /> Saved
+                            </span>
+                            {item.driveWebLink && (
+                              <a
+                                href={item.driveWebLink}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 underline"
+                              >
+                                View <ExternalLink className="h-3 w-3" />
+                              </a>
+                            )}
+                          </div>
+                        )}
+
+                        {item.uploadStatus === 'error' && (
+                          <p className="rounded-lg bg-rose-50 p-2 text-[11px] font-semibold text-rose-700">
+                            {item.errorMessage}
+                          </p>
+                        )}
+
+                        <div className="flex items-center gap-2">
+                          {(item.kind === 'image' || item.kind === 'pdf') && (
+                            <button
+                              type="button"
+                              disabled={isUploading}
+                              onClick={() => setCropTargetId(item.id)}
+                              className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 text-xs font-bold text-white transition hover:bg-slate-800 disabled:opacity-50"
+                            >
+                              <Crop className="h-3.5 w-3.5" />
+                              {item.kind === 'pdf' ? t.cropPdfBtn : t.cropBtn}
+                            </button>
+                          )}
+
+                          {item.cropped && (
+                            <button
+                              type="button"
+                              disabled={isUploading}
+                              onClick={() => handleResetCrop(item.id)}
+                              title={t.resetBtn}
+                              className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              {t.resetBtn}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+
+                {/* Smart Save & Folder Organization Bar */}
+                <div className="space-y-4 rounded-3xl border border-slate-200 bg-white p-4 shadow-md sm:p-6">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h3 className="flex items-center gap-2 text-sm font-extrabold text-slate-900 sm:text-base">
+                      <FolderPlus className="h-5 w-5 text-teal-600" />
+                      {t.saveWhereTitle}
+                    </h3>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          ['client_first', t.styleClientFirst, User],
+                          ['work_first', t.styleWorkFirst, Briefcase],
+                          ['single', t.styleSingle, Folder],
+                          ['existing', t.styleExisting, FolderOpen],
+                        ] as const
+                      ).map(([modeKey, label, Icon]) => (
+                        <button
+                          key={modeKey}
+                          type="button"
+                          onClick={() => {
+                            if (modeKey === 'existing' && !existingFolder) {
+                              setActiveTab('manage');
+                              return;
+                            }
+                            setOrgStyle(modeKey);
+                          }}
+                          className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition ${
+                            orgStyle === modeKey
+                              ? 'bg-teal-600 text-white shadow-sm'
+                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          }`}
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Organization Inputs */}
+                  {orgStyle === 'existing' && existingFolder ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200 bg-teal-50/70 px-4 py-3">
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-teal-800">
+                          {t.existingFolderSelected}
+                        </p>
+                        <p className="truncate text-sm font-extrabold text-teal-950">
+                          📁 {existingFolder.name}
                         </p>
                       </div>
-                    )}
-
-                    {item.uploadStatus === 'done' && (
-                      <div className="flex items-center justify-between rounded-xl bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700">
-                        <span className="flex items-center gap-1.5">
-                          <CheckCircle2 className="h-4 w-4" /> Saved
-                        </span>
-                        {item.driveWebLink && (
-                          <a
-                            href={item.driveWebLink}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 underline"
-                          >
-                            View <ExternalLink className="h-3 w-3" />
-                          </a>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('manage')}
+                        className="min-h-[38px] rounded-xl bg-white px-3.5 text-xs font-bold text-teal-700 ring-1 ring-teal-300 hover:bg-teal-50"
+                      >
+                        {t.changeFolder}
+                      </button>
+                    </div>
+                  ) : orgStyle === 'single' ? (
+                    <div>
+                      <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                        {t.folderLabel}
+                      </label>
+                      <input
+                        type="text"
+                        value={folderName}
+                        disabled={isUploading}
+                        onChange={(e) => setFolderName(e.target.value)}
+                        placeholder={t.folderPlaceholder}
+                        className="min-h-[46px] w-full rounded-xl border border-slate-300 px-4 text-sm font-semibold text-slate-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20"
+                      />
+                    </div>
+                  ) : (
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {/* Client Input + Recent Chips */}
+                      <div className={orgStyle === 'work_first' ? 'sm:order-2' : ''}>
+                        <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                          <User className="h-3.5 w-3.5 text-teal-600" />
+                          {t.clientLabel}
+                        </label>
+                        <input
+                          type="text"
+                          value={clientName}
+                          disabled={isUploading}
+                          onChange={(e) => setClientName(e.target.value)}
+                          placeholder={t.clientPlaceholder}
+                          className="min-h-[46px] w-full rounded-xl border border-slate-300 px-3.5 text-sm font-semibold text-slate-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20"
+                        />
+                        {tagHistory.clients.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {tagHistory.clients.map((c) => (
+                              <button
+                                key={c}
+                                type="button"
+                                onClick={() => setClientName(c)}
+                                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                                  clientName === c
+                                    ? 'bg-teal-600 text-white'
+                                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                                }`}
+                              >
+                                {c}
+                              </button>
+                            ))}
+                          </div>
                         )}
                       </div>
-                    )}
 
-                    {item.uploadStatus === 'error' && (
-                      <p className="rounded-lg bg-rose-50 p-2 text-[11px] font-semibold text-rose-700">
-                        {item.errorMessage}
-                      </p>
-                    )}
-
-                    {/* Crop & Reset Controls */}
-                    <div className="flex items-center gap-2">
-                      {(item.kind === 'image' || item.kind === 'pdf') && (
-                        <button
-                          type="button"
+                      {/* Work Input + Quick Chips */}
+                      <div className={orgStyle === 'work_first' ? 'sm:order-1' : ''}>
+                        <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                          <Briefcase className="h-3.5 w-3.5 text-indigo-600" />
+                          {t.workLabel}
+                        </label>
+                        <input
+                          type="text"
+                          value={workName}
                           disabled={isUploading}
-                          onClick={() => setCropTargetId(item.id)}
-                          className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 text-xs font-bold text-white transition hover:bg-slate-800 disabled:opacity-50"
-                        >
-                          <Crop className="h-3.5 w-3.5" />
-                          {item.kind === 'pdf' ? t.cropPdfBtn : t.cropBtn}
-                        </button>
-                      )}
+                          onChange={(e) => setWorkName(e.target.value)}
+                          placeholder={t.workPlaceholder}
+                          className="min-h-[46px] w-full rounded-xl border border-slate-300 px-3.5 text-sm font-semibold text-slate-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20"
+                        />
+                        {tagHistory.works.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {tagHistory.works.map((w) => (
+                              <button
+                                key={w}
+                                type="button"
+                                onClick={() => setWorkName(w)}
+                                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                                  workName === w
+                                    ? 'bg-indigo-600 text-white'
+                                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                                }`}
+                              >
+                                {w}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
-                      {item.cropped && (
-                        <button
-                          type="button"
-                          disabled={isUploading}
-                          onClick={() => handleResetCrop(item.id)}
-                          title={t.resetBtn}
-                          className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          {t.resetBtn}
-                        </button>
+                  {/* Live Drive Path Preview */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs">
+                    <span className="font-medium text-slate-500">{t.pathPreviewLabel}</span>
+                    <span className="font-bold text-slate-800">📁 {plannedPathDisplay}</span>
+                  </div>
+
+                  {/* Merge & Save CTA Row */}
+                  <div className="flex flex-col justify-between gap-3 border-t border-slate-100 pt-3 sm:flex-row sm:items-center">
+                    <div>
+                      {imageCount > 1 && (
+                        <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-slate-700 sm:text-sm">
+                          <input
+                            type="checkbox"
+                            checked={mergeImages}
+                            onChange={(e) => setMergeImages(e.target.checked)}
+                            className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                          />
+                          <span>{t.mergePdfLabel}</span>
+                        </label>
                       )}
                     </div>
+
+                    <div className="flex flex-col gap-2.5 sm:flex-row">
+                      <button
+                        type="button"
+                        disabled={isUploading}
+                        onClick={handleDownloadLocal}
+                        className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-700 transition hover:bg-slate-50 sm:text-sm"
+                      >
+                        <Download className="h-4 w-4" />
+                        {t.downloadLocalBtn}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isUploading || items.length === 0}
+                        onClick={handleSaveAllToDrive}
+                        className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 px-6 text-sm font-extrabold text-white shadow-md transition hover:from-teal-700 hover:to-emerald-700 active:scale-[0.98] disabled:opacity-60"
+                      >
+                        <CloudUpload className="h-5 w-5" />
+                        {isUploading ? t.savingBtn : `${t.saveAllBtn} (${items.length})`}
+                      </button>
+                    </div>
                   </div>
-                </article>
-              ))}
-            </div>
-
-            {/* Bottom 1-Click Save Bar */}
-            <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-md sm:p-6">
-              <div className="grid gap-4 lg:grid-cols-[1fr_auto] lg:items-end">
-                <div className="space-y-3">
-                  <div>
-                    <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-slate-700 sm:text-sm">
-                      <FolderPlus className="h-4 w-4 text-teal-600" />
-                      {t.folderLabel}
-                    </label>
-                    <input
-                      type="text"
-                      value={folderName}
-                      disabled={isUploading}
-                      onChange={(e) => setFolderName(e.target.value)}
-                      placeholder={t.folderPlaceholder}
-                      className="min-h-[48px] w-full rounded-xl border border-slate-300 px-4 text-sm font-semibold text-slate-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20"
-                    />
-                  </div>
-
-                  {imageCount > 1 && (
-                    <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-slate-700 sm:text-sm">
-                      <input
-                        type="checkbox"
-                        checked={mergeImages}
-                        onChange={(e) => setMergeImages(e.target.checked)}
-                        className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
-                      />
-                      <span>{t.mergePdfLabel}</span>
-                    </label>
-                  )}
                 </div>
-
-                <div className="flex flex-col gap-2.5 sm:flex-row">
-                  <button
-                    type="button"
-                    disabled={isUploading}
-                    onClick={handleDownloadLocal}
-                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-700 transition hover:bg-slate-50 sm:text-sm"
-                  >
-                    <Download className="h-4 w-4" />
-                    {t.downloadLocalBtn}
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={isUploading || items.length === 0}
-                    onClick={handleSaveAllToDrive}
-                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 px-6 text-sm font-extrabold text-white shadow-md transition hover:from-teal-700 hover:to-emerald-700 active:scale-[0.98] disabled:opacity-60"
-                  >
-                    <CloudUpload className="h-5 w-5" />
-                    {isUploading
-                      ? t.savingBtn
-                      : `${t.saveAllBtn} (${items.length})`}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </section>
+              </section>
+            )}
+          </>
         )}
       </main>
 

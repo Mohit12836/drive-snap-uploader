@@ -31,6 +31,19 @@ export interface CreatedFolderResult {
   folderId: string;
   folderName: string;
   folderUrl: string;
+  fullPath?: string;
+}
+
+export type OrganizationStyle = 'client_first' | 'work_first' | 'single' | 'existing';
+
+export interface DriveBrowserItem {
+  id: string;
+  name: string;
+  isFolder: boolean;
+  mimeType: string;
+  url: string;
+  updatedAt?: string;
+  size?: number;
 }
 
 export type Lang = 'en' | 'hi';
