@@ -31,6 +31,7 @@ import {
 import { CropModal } from './components/CropModal';
 import { DriveBrowser } from './components/DriveBrowser';
 import { DriveSetupModal } from './components/DriveSetupModal';
+import { PortalSetsView } from './components/PortalSetsView';
 import type {
   CreatedFolderResult,
   DriveConfig,
@@ -39,7 +40,9 @@ import type {
   OrganizationStyle,
   SavedFileRecord,
   StagedItem,
+  TargetFormat,
 } from './types';
+import { convertAndCompressFile } from './utils/compressHelper';
 import { autoCleanImageFile, rotateImageFile90 } from './utils/cropHelper';
 import {
   ensureDriveFolderPath,
@@ -153,7 +156,7 @@ export default function App() {
   const [lang, setLang] = useState<Lang>('en');
   const t = COPY[lang];
 
-  const [activeTab, setActiveTab] = useState<'upload' | 'manage'>('upload');
+  const [activeTab, setActiveTab] = useState<'upload' | 'sets' | 'manage'>('upload');
   const [config, setConfig] = useState<DriveConfig>(loadSavedConfig);
   const [setupOpen, setSetupOpen] = useState(false);
 
@@ -163,6 +166,7 @@ export default function App() {
   const [loadingDemo, setLoadingDemo] = useState(false);
   const [autoCleaningAll, setAutoCleaningAll] = useState(false);
   const [splittingId, setSplittingId] = useState<string | null>(null);
+  const [convertingId, setConvertingId] = useState<string | null>(null);
   const [copiedSummary, setCopiedSummary] = useState(false);
 
   // Smart Folder Organization
@@ -451,6 +455,44 @@ export default function App() {
     }
   };
 
+  const handleQuickConvertCard = async (
+    itemId: string,
+    targetFormat: TargetFormat,
+    maxKB: number
+  ) => {
+    const target = items.find((i) => i.id === itemId);
+    if (!target) return;
+    setConvertingId(itemId);
+    setGlobalError(null);
+    try {
+      const out = await convertAndCompressFile({
+        file: target.file,
+        outputName: target.name,
+        targetFormat,
+        maxKB,
+      });
+      setItems((prev) =>
+        prev.map((it) => {
+          if (it.id !== itemId) return it;
+          if (it.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(it.previewUrl);
+          return {
+            ...it,
+            file: out.file,
+            name: out.file.name,
+            kind: targetFormat === 'pdf' ? 'pdf' : 'image',
+            previewUrl: out.previewUrl || it.previewUrl,
+            cropped: true,
+            uploadStatus: 'idle',
+          };
+        })
+      );
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : 'Resize/Convert failed');
+    } finally {
+      setConvertingId(null);
+    }
+  };
+
   const handleResetCrop = (itemId: string) => {
     setItems((prev) =>
       prev.map((it) => {
@@ -732,7 +774,7 @@ export default function App() {
 
           <div className="flex flex-wrap items-center gap-2">
             {/* View Switcher */}
-            <div className="flex rounded-xl bg-slate-100 p-1">
+            <div className="flex flex-wrap rounded-xl bg-slate-100 p-1">
               <button
                 type="button"
                 onClick={() => setActiveTab('upload')}
@@ -744,6 +786,18 @@ export default function App() {
               >
                 <UploadCloud className="h-3.5 w-3.5 text-teal-600" />
                 {t.tabUpload}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('sets')}
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition sm:text-sm ${
+                  activeTab === 'sets'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5 text-indigo-600" />
+                {lang === 'hi' ? 'सेट (Gumasta/GST)' : 'Portal Sets'}
               </button>
               <button
                 type="button"
@@ -795,7 +849,16 @@ export default function App() {
       </header>
 
       <main className="container-fluid py-5 sm:py-8">
-        {activeTab === 'manage' ? (
+        {activeTab === 'sets' ? (
+          <PortalSetsView
+            lang={lang}
+            stagedItems={items}
+            config={config}
+            isDriveConfigured={isDriveConfigured}
+            initialClientName={clientName}
+            onOpenSetup={() => setSetupOpen(true)}
+          />
+        ) : activeTab === 'manage' ? (
           <DriveBrowser
             config={config}
             lang={lang}
@@ -1162,6 +1225,41 @@ export default function App() {
                               </button>
                             ))}
                           </div>
+
+                          {/* 1-Tap Format & KB Size Converter */}
+                          {(item.kind === 'image' || item.kind === 'pdf') && (
+                            <select
+                              value=""
+                              disabled={isUploading || convertingId === item.id}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                if (!val) return;
+                                const [fmt, kbStr] = val.split(':');
+                                handleQuickConvertCard(
+                                  item.id,
+                                  fmt as TargetFormat,
+                                  Number(kbStr)
+                                );
+                              }}
+                              className="mt-2 min-h-[34px] w-full rounded-lg border border-indigo-200 bg-indigo-50/70 px-2 text-[11px] font-bold text-indigo-900 outline-none"
+                            >
+                              <option value="">
+                                {convertingId === item.id
+                                  ? lang === 'hi'
+                                    ? 'बदल रहे हैं...'
+                                    : 'Converting...'
+                                  : lang === 'hi'
+                                    ? '⚡ फ़ॉर्मेट और साइज़ बदलें (JPG / PDF)'
+                                    : '⚡ Convert Format & Size (JPG / PDF)'}
+                              </option>
+                              <option value="jpg:50">JPG • Max 50 KB (Photo)</option>
+                              <option value="jpg:100">JPG • Max 100 KB</option>
+                              <option value="jpg:200">JPG • Max 200 KB (Shop/Doc)</option>
+                              <option value="pdf:200">PDF • Max 200 KB (ID/PAN)</option>
+                              <option value="pdf:500">PDF • Max 500 KB (Bill/Gumasta)</option>
+                              <option value="pdf:1024">PDF • Max 1 MB</option>
+                            </select>
+                          )}
                         </div>
 
                         {item.uploadStatus === 'uploading' && (

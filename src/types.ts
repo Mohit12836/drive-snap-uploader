@@ -59,4 +59,21 @@ export interface SavedFileRecord {
   savedAt: string;
 }
 
+export type TargetFormat = 'jpg' | 'pdf';
+
+export interface PortalSlot {
+  id: string;
+  label: string;
+  format: TargetFormat;
+  maxKB: number;
+}
+
+export interface PortalSetPreset {
+  id: string;
+  name: string;
+  workType: string;
+  slots: PortalSlot[];
+  isCustom?: boolean;
+}
+
 export type Lang = 'en' | 'hi';
