@@ -4,6 +4,7 @@ import {
   Camera,
   CheckCircle2,
   CloudUpload,
+  Copy,
   Crop,
   Download,
   ExternalLink,
@@ -14,14 +15,17 @@ import {
   FolderPlus,
   Globe,
   HardDrive,
+  Layers,
   Plus,
   RotateCcw,
   RotateCw,
   Settings,
   Sparkles,
+  Tag,
   Trash2,
   UploadCloud,
   User,
+  Wand2,
   X,
 } from 'lucide-react';
 import { CropModal } from './components/CropModal';
@@ -36,14 +40,14 @@ import type {
   SavedFileRecord,
   StagedItem,
 } from './types';
-import { rotateImageFile90 } from './utils/cropHelper';
+import { autoCleanImageFile, rotateImageFile90 } from './utils/cropHelper';
 import {
   ensureDriveFolderPath,
   requestGoogleAccessToken,
   uploadFileToDrive,
 } from './utils/driveService';
 import { COPY } from './utils/i18n';
-import { mergeImagesToPdf, renderPdfPageToDataUrl } from './utils/pdfHelper';
+import { mergeImagesToPdf, renderPdfPageToDataUrl, splitPdfToImageFiles } from './utils/pdfHelper';
 import { generateSampleDocuments } from './utils/sampleDocs';
 
 const CONFIG_STORAGE_KEY = 'snapdrive_config_v1';
@@ -157,6 +161,9 @@ export default function App() {
   const [cropTargetId, setCropTargetId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [loadingDemo, setLoadingDemo] = useState(false);
+  const [autoCleaningAll, setAutoCleaningAll] = useState(false);
+  const [splittingId, setSplittingId] = useState<string | null>(null);
+  const [copiedSummary, setCopiedSummary] = useState(false);
 
   // Smart Folder Organization
   const [orgStyle, setOrgStyle] = useState<OrganizationStyle>('client_first');
@@ -262,6 +269,118 @@ export default function App() {
       }
     }
   }, []);
+
+  // Global Ctrl+V Paste listener: paste screenshots or copied images directly from WhatsApp/Snipping Tool
+  useEffect(() => {
+    const handlePaste = (e: ClipboardEvent) => {
+      if (activeTab !== 'upload' || setupOpen || cropTargetId) return;
+      const dtFiles = e.clipboardData?.files;
+      if (dtFiles && dtFiles.length > 0) {
+        e.preventDefault();
+        addFiles(dtFiles);
+      }
+    };
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  }, [activeTab, setupOpen, cropTargetId, addFiles]);
+
+  const handleAutoCleanAll = async () => {
+    const imgTargets = items.filter((i) => i.kind === 'image');
+    if (imgTargets.length === 0) return;
+    setAutoCleaningAll(true);
+    setGlobalError(null);
+    try {
+      for (const target of imgTargets) {
+        const cleaned = await autoCleanImageFile(target.file);
+        setItems((prev) =>
+          prev.map((it) => {
+            if (it.id !== target.id) return it;
+            if (it.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(it.previewUrl);
+            return {
+              ...it,
+              file: cleaned.file,
+              name: cleaned.file.name,
+              previewUrl: cleaned.previewUrl,
+              cropped: true,
+              uploadStatus: 'idle',
+            };
+          })
+        );
+      }
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : 'Auto-clean failed');
+    } finally {
+      setAutoCleaningAll(false);
+    }
+  };
+
+  const sanitizeNamePart = (s: string) =>
+    s
+      .trim()
+      .replace(/[^a-zA-Z0-9\s_-]/g, '')
+      .replace(/\s+/g, '_');
+
+  const handleAutoNameAll = () => {
+    const cPart = sanitizeNamePart(clientName);
+    const wPart = sanitizeNamePart(workName);
+    const prefix = [cPart, wPart].filter(Boolean).join('_') || 'Document';
+    setItems((prev) =>
+      prev.map((it, idx) => {
+        const extMatch = it.name.match(/\.[^/.]+$/) || it.file.name.match(/\.[^/.]+$/);
+        const ext = extMatch ? extMatch[0] : '';
+        const num = String(idx + 1).padStart(2, '0');
+        return { ...it, name: `${prefix}_${num}${ext}` };
+      })
+    );
+  };
+
+  const handleQuickDocTag = (itemId: string, docTag: string) => {
+    const cPart = sanitizeNamePart(clientName);
+    const prefix = cPart ? `${cPart}_${docTag}` : docTag;
+    setItems((prev) =>
+      prev.map((it) => {
+        if (it.id !== itemId) return it;
+        const extMatch = it.name.match(/\.[^/.]+$/) || it.file.name.match(/\.[^/.]+$/);
+        const ext = extMatch ? extMatch[0] : '';
+        return { ...it, name: `${prefix}${ext}` };
+      })
+    );
+  };
+
+  const handleSplitPdf = async (itemId: string) => {
+    const target = items.find((i) => i.id === itemId && i.kind === 'pdf');
+    if (!target) return;
+    setSplittingId(itemId);
+    setGlobalError(null);
+    try {
+      const pageFiles = await splitPdfToImageFiles(target.originalFile, 1.8);
+      await addFiles(pageFiles);
+      handleRemoveItem(itemId);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : 'Could not split PDF pages.');
+    } finally {
+      setSplittingId(null);
+    }
+  };
+
+  const handleCopyWhatsAppSummary = async () => {
+    if (!createdFolder) return;
+    const savedList = items
+      .filter((i) => i.uploadStatus === 'done')
+      .map((i, idx) => `${idx + 1}. ${i.name}`)
+      .join('\n');
+    const summary = [
+      `✅ *Documents Saved to Google Drive*`,
+      `📁 *Folder:* ${createdFolder.fullPath || createdFolder.folderName}`,
+      `🔗 *Drive Link:* ${createdFolder.folderUrl}`,
+      savedList ? `\n📄 *Files:*\n${savedList}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    await navigator.clipboard.writeText(summary);
+    setCopiedSummary(true);
+    setTimeout(() => setCopiedSummary(false), 2500);
+  };
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -767,7 +886,9 @@ export default function App() {
                 <UploadCloud className="h-7 w-7" />
               </div>
               <h2 className="mt-3 text-base font-bold text-slate-900 sm:text-lg">{t.dropTitle}</h2>
-              <p className="mt-1 text-xs text-slate-500 sm:text-sm">{t.dropSub}</p>
+              <p className="mt-1 text-xs text-slate-500 sm:text-sm">
+                {t.dropSub} • <span className="font-semibold text-teal-700">Ctrl+V Paste</span>
+              </p>
 
               <div className="mt-5 flex flex-col items-center justify-center gap-2.5 sm:flex-row">
                 <button
@@ -839,6 +960,20 @@ export default function App() {
                     </a>
                     <button
                       type="button"
+                      onClick={handleCopyWhatsAppSummary}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-4 text-sm font-bold text-emerald-900 hover:bg-emerald-50"
+                    >
+                      <Copy className="h-4 w-4 text-emerald-600" />
+                      {copiedSummary
+                        ? lang === 'hi'
+                          ? 'कॉपी हो गया!'
+                          : 'Copied!'
+                        : lang === 'hi'
+                          ? 'WhatsApp लिंक कॉपी करें'
+                          : 'Copy WhatsApp Share'}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setActiveTab('manage')}
                       className="min-h-[44px] rounded-xl border border-emerald-300 bg-white px-4 text-sm font-bold text-emerald-900 hover:bg-emerald-50"
                     >
@@ -889,12 +1024,38 @@ export default function App() {
               <p className="mt-8 text-center text-xs text-slate-400 sm:text-sm">{t.emptyHint}</p>
             ) : (
               <section className="mt-7 space-y-5">
-                {/* Section Header */}
+                {/* Section Header + 1-Click Batch Automations */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <h2 className="title-section font-bold text-slate-900">
                     {t.stagedTitle} ({items.length})
                   </h2>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {imageCount > 0 && (
+                      <button
+                        type="button"
+                        disabled={isUploading || autoCleaningAll}
+                        onClick={handleAutoCleanAll}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-3.5 text-xs font-bold text-white shadow-sm transition hover:from-amber-600 hover:to-orange-600 disabled:opacity-50"
+                      >
+                        <Wand2 className="h-4 w-4" />
+                        {autoCleaningAll
+                          ? '...'
+                          : lang === 'hi'
+                            ? 'सभी ऑटो-क्रॉप और साफ़ करें'
+                            : 'Auto-Clean All Docs'}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={isUploading}
+                      onClick={handleAutoNameAll}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 text-xs font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+                    >
+                      <Tag className="h-4 w-4 text-indigo-600" />
+                      {lang === 'hi' ? 'ऑटो-नाम सेट करें' : 'Auto-Name All'}
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
@@ -987,6 +1148,20 @@ export default function App() {
                           <p className="mt-1 px-2 text-[11px] text-slate-500">
                             {formatBytes(item.file.size)}
                           </p>
+                          {/* 1-Tap Document Type Auto-Name Pills */}
+                          <div className="mt-1.5 flex flex-wrap gap-1 px-1">
+                            {(['PAN', 'Aadhaar', 'Bill', 'Form', 'Photo'] as const).map((docTag) => (
+                              <button
+                                key={docTag}
+                                type="button"
+                                disabled={isUploading}
+                                onClick={() => handleQuickDocTag(item.id, docTag)}
+                                className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600 transition hover:bg-teal-100 hover:text-teal-800"
+                              >
+                                {docTag}
+                              </button>
+                            ))}
+                          </div>
                         </div>
 
                         {item.uploadStatus === 'uploading' && (
@@ -1037,6 +1212,19 @@ export default function App() {
                             >
                               <Crop className="h-3.5 w-3.5" />
                               {item.kind === 'pdf' ? t.cropPdfBtn : t.cropBtn}
+                            </button>
+                          )}
+
+                          {item.kind === 'pdf' && (item.pdfPageCount ?? 1) > 1 && (
+                            <button
+                              type="button"
+                              disabled={isUploading || splittingId === item.id}
+                              onClick={() => handleSplitPdf(item.id)}
+                              title="Split PDF pages into separate images"
+                              className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+                            >
+                              <Layers className="h-3.5 w-3.5" />
+                              {splittingId === item.id ? '...' : lang === 'hi' ? 'पेज अलग करें' : 'Split'}
                             </button>
                           )}
 

@@ -169,6 +169,30 @@ export async function detectDocumentBoundsPercent(imageSrc: string): Promise<Per
 }
 
 /**
+ * 1-click batch automation: detects document borders and exports a crisp scan-enhanced File.
+ */
+export async function autoCleanImageFile(
+  file: File
+): Promise<{ file: File; previewUrl: string }> {
+  const srcUrl = URL.createObjectURL(file);
+  try {
+    const bounds = await detectDocumentBoundsPercent(srcUrl);
+    const img = await loadImage(srcUrl);
+    return await exportCroppedImage({
+      imageSrc: srcUrl,
+      crop: bounds,
+      displayedWidth: img.naturalWidth,
+      displayedHeight: img.naturalHeight,
+      enhanceScan: true,
+      fileName: file.name,
+      mimeType: 'image/jpeg',
+    });
+  } finally {
+    URL.revokeObjectURL(srcUrl);
+  }
+}
+
+/**
  * Exports the cropped (and optionally scan-enhanced) region from an already-upright imageSrc.
  */
 export async function exportCroppedImage(params: {

@@ -35,6 +35,37 @@ export async function renderPdfPageToDataUrl(
 }
 
 /**
+ * Splits a multi-page PDF into individual crisp PNG image Files (one per page).
+ */
+export async function splitPdfToImageFiles(pdfFile: File, scale = 1.8): Promise<File[]> {
+  const buf = await pdfFile.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+  const baseName = pdfFile.name.replace(/\.pdf$/i, '');
+  const outFiles: File[] = [];
+
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) continue;
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Page export failed'))), 'image/png');
+    });
+    outFiles.push(new File([blob], `${baseName}_page_${p}.png`, { type: 'image/png' }));
+  }
+
+  return outFiles;
+}
+
+/**
  * Combines image files (JPG/PNG/WEBP) into a single clean multi-page PDF.
  */
 export async function mergeImagesToPdf(imageFiles: File[], outputName: string): Promise<File> {
